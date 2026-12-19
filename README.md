@@ -4,25 +4,18 @@ An evidence-driven platform for overseas social growth: market intelligence, aud
 
 ## Delivery scope
 
-- **P0 — Foundation:** monorepo, local infrastructure, API health endpoint, web control panel, environment validation and CI.
-- **P1 — Intelligence:** source-backed market, audience and competitor research workflows.
-- **P2 — Content factory:** briefs, localized copy, creative assets, review and approval.
-- **P3 — Social operations:** account connections, platform capability registry, scheduling, publishing adapters and evidence logs.
-- **Later:** CRM, sales conversion, attribution and bounded AI optimization.
-
-## Principles
-
-1. Official APIs and platform terms first; no credential scraping or bypassing platform controls.
-2. Human approval before publishing, outbound messages, ad spend, or other consequential actions.
-3. Research claims and operational results carry source/evidence metadata.
-4. Never commit secrets, tokens, cookies, or customer personal data.
-5. Integrate mature tools only after verifying their APIs, permissions, and real end-to-end behavior.
+| Phase | Module | Scope |
+| --- | --- | --- |
+| P0 | Foundation | Database, users and roles, workspace/account center, API integration management, task center |
+| P1 | Market intelligence | Country research, competitor monitoring, trend discovery, customer discovery |
+| P2 | AI content factory | Topics, copy, image/video production, subtitles, content review |
+| P3 | Social operations | Account authorization, channel adaptation, scheduling, publishing and publish history |
 
 ## Stack
 
-Node.js 22 · pnpm workspaces · TypeScript · Next.js · Fastify · PostgreSQL · Redis · Docker Compose.
+Node.js 22 · pnpm workspaces · TypeScript · Next.js · Fastify · PostgreSQL · Redis · Prisma · Docker Compose.
 
-## Quick start
+## Quick start (Windows / macOS / Linux)
 
 Requirements: Node.js 22+, pnpm 9+, Docker Desktop.
 
@@ -31,14 +24,39 @@ corepack enable
 pnpm install
 cp .env.example .env
 docker compose up -d
+pnpm db:generate
+pnpm db:push
 pnpm dev
 ```
 
 Web: http://localhost:3000  
-API health: http://localhost:4000/health
+API health: http://localhost:4000/health  
+API readiness (checks PostgreSQL): http://localhost:4000/ready
+
+Set a strong `JWT_SECRET` and a 64-character hex `CREDENTIALS_ENCRYPTION_KEY` in `.env` before using account or integration management. Generate an encryption key with `openssl rand -hex 32`. Never commit `.env`.
+
+## P0 API
+
+- `POST /auth/register` — create user and owner workspace.
+- `POST /auth/login` — authenticate and receive an 8-hour bearer token.
+- `GET /auth/me` — current user and role.
+- `GET /workspace` — workspace summary.
+- `GET/POST/PATCH /accounts` — social account inventory (OAuth connection is a later P3 integration).
+- `GET/POST/DELETE /integrations` — provider credential metadata; secrets are AES-256-GCM encrypted at rest and never returned by list APIs.
+- `GET/POST /tasks`, `POST /tasks/:id/cancel` — task center API. Persistent worker execution/retries are still pending.
+
+Authenticated endpoints require `Authorization: Bearer <token>`. Write operations require OWNER, ADMIN or OPERATOR role. Each account, integration and task change is audited.
+
+## Principles
+
+1. Official APIs and platform terms first; no credential scraping or bypassing platform controls.
+2. Human approval before publishing, outbound messages, ad spend, or other consequential actions.
+3. Research claims and operational results carry source/evidence metadata.
+4. Never commit secrets, tokens, cookies, or customer personal data.
+5. Integrations are not marked live until credentials, permissions and end-to-end behavior are verified.
 
 See `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, and `docs/SECURITY.md`.
 
-## Status
+## Current status
 
-Initial P0 scaffold. Integrations are not considered complete until credentials, platform permissions, and live end-to-end tests are verified.
+P0 foundation APIs and data models are under implementation on `develop`. The repository's CI must pass and the app must be exercised against a local PostgreSQL instance before P0 is called complete. P1-P3 are roadmap scope, not yet delivered.
