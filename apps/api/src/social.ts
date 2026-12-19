@@ -1,3 +1,4 @@
+import { channels, publish, validateSettings } from "./channels.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { prisma } from "./db.js";
@@ -25,27 +26,35 @@ export async function dispatch(){
     try {
       const grant=await prisma.socialGrant.findFirst({where:{workspaceId,accountId}});
       if(!grant?.credential) throw Error();
+      const [member,account,draft]=await Promise.all([
+        prisma.membership.findFirst({where:{workspaceId,userId}}),
+        prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,status:"CONNECTED"}}),
+        prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,status:"APPROVED"}})
+      ]);
+      if(!admin(member?.role)||!account||draft?.title!==job.title||draft.body!==job.body) throw Error();
+      if(account.platform!==job.platform||draft.platform!==job.platform||grant.provider!==job.platform)throw Error();
+      if(job.platform!=="REDDIT"){
+        const ref=await publish(job,account.platformAccountId||"",()=>{sent=true});
+        if(!ref)throw Error();
+        await prisma.publication.update({where:{id},data:{status:"SUBMITTED",result:String(ref)}});
+        continue;
+      }
       const refresh=decryptSecret(z.object({secretCiphertext:z.string(),secretIv:z.string(),secretTag:z.string()}).parse(grant.credential));
       const access=await reddit("/api/v1/access_token",undefined,{grant_type:"refresh_token",refresh_token:refresh});
       if(!access.access_token) throw Error();
-      const [member,account,draft]=await Promise.all([
-        prisma.membership.findFirst({where:{workspaceId,userId}}),
-        prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,platform:"REDDIT",status:"CONNECTED"}}),
-        prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,status:"APPROVED",platform:"REDDIT"}})
-      ]);
-      if(!admin(member?.role)||!account||draft?.title!==job.title||draft.body!==job.body) throw Error();
       sent=true;
       const response=await reddit("/api/submit",access.access_token,{api_type:"json",kind:"self",sr:job.community,title:job.title,text:job.body});
       const ref=response.json?.data?.name || response.json?.data?.id;
       if(!ref || response.json?.errors?.length) throw Error();
       await prisma.publication.update({where:{id},data:{status:"SUBMITTED",result:String(ref)}});
     }catch{
-      await prisma.publication.update({where:{id},data:{status:sent?"CHECK_REQUIRED":"BLOCKED",result:sent?"Verify on Reddit before retrying":"Verify approval, membership and authorization"}});
+      await prisma.publication.update({where:{id},data:{status:sent?"CHECK_REQUIRED":"BLOCKED",result:sent?"Verify on platform before retrying":"Verify approval, membership and authorization"}});
     }
   }
 }
 
 export function social(app:FastifyInstance, guard:(r:FastifyRequest)=>Promise<void>){
+  channels(app,guard);
   const auth=(r:FastifyRequest)=>r.user as {workspaceId:string;sub:string;role:string};
   const options={preHandler:guard};
   app.get("/topics",options,async r=>{
@@ -70,7 +79,7 @@ export function social(app:FastifyInstance, guard:(r:FastifyRequest)=>Promise<vo
     const {role,sub:userId,workspaceId}=auth(r);
     const parsed=z.object({state:z.string().min(8),code:z.string().min(1)}).safeParse(r.body);
     if(!admin(role)||!parsed.success)return res.code(403).send({error:"authorization_denied"});
-    const used=await prisma.socialGrant.deleteMany({where:{id:parsed.data.state,userId,workspaceId,accountId:null,expires:{gt:new Date()}}});
+    const used=await prisma.socialGrant.deleteMany({where:{provider:"REDDIT",id:parsed.data.state,userId,workspaceId,accountId:null,expires:{gt:new Date()}}});
     if(!used.count)return res.code(403).send({error:"expired_or_invalid_state"});
     try{
       const token=await reddit("/api/v1/access_token",undefined,{grant_type:"authorization_code",code:parsed.data.code,redirect_uri:redirect()});
@@ -88,14 +97,18 @@ export function social(app:FastifyInstance, guard:(r:FastifyRequest)=>Promise<vo
   app.post("/publications",options,async(r,res)=>{
     const {role,sub:userId,workspaceId}=auth(r);
     if(!admin(role))return res.code(403).send({error:"admin_required"});
-    const input=z.object({accountId:z.string(),draftId:z.string(),community:z.string().regex(/^[a-zA-Z0-9_]{2,21}$/),due:z.string().datetime(),confirm:z.literal(true)}).safeParse(r.body);
-    if(!input.success||Date.parse(input.data.due)<=Date.now())return res.code(400).send({error:"Use a future time and subreddit name without r/"});
+    const input=z.object({accountId:z.string(),draftId:z.string(),settings:z.unknown().optional(),community:z.string().default(""),due:z.string().datetime(),confirm:z.literal(true)}).safeParse(r.body);
+    if(!input.success||Date.parse(input.data.due)<=Date.now())return res.code(400).send({error:"Choose a future time and confirm publication"});
     const {draftId,accountId,community,due}=input.data;
-    const draft=await prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,platform:"REDDIT",status:"APPROVED"}});
-    const account=await prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,platform:"REDDIT",status:"CONNECTED"}});
+    const draft=await prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,status:"APPROVED"}});
+    const account=await prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,status:"CONNECTED"}});
     const grant=await prisma.socialGrant.findFirst({where:{workspaceId,accountId}});
-    if(!draft||!account||!grant||draft.title.length>300||draft.body.length>40000)return res.code(409).send({error:"Check approved Reddit draft and connected account"});
-    const created=await prisma.publication.createMany({skipDuplicates:true,data:[{draftId,accountId,community:community.toLowerCase(),workspaceId,userId,title:draft.title,body:draft.body,due:new Date(due)}]});
+    if(!draft||!account||!grant||draft.platform!==account.platform||grant.provider!==account.platform)return res.code(409).send({error:"Check approved draft and matching account"});
+    const platform=account.platform;
+    const settings=validateSettings(platform,input.data.settings,draft.title,draft.body);
+    if(platform==="REDDIT"?(!/^[a-zA-Z0-9_]{2,21}$/.test(community)||draft.title.length>300||draft.body.length>40000):(!settings||community!==""))
+      return res.code(400).send({error:"Check audience, content limits and configured MP4 origin"});
+    const created=await prisma.publication.createMany({skipDuplicates:true,data:[{platform,...(settings?{settings}:{}),draftId,accountId,community:community.toLowerCase(),workspaceId,userId,title:draft.title,body:draft.body,due:new Date(due)}]});
     if(!created.count)return res.code(409).send({error:"Draft already scheduled for this community"});
     return res.code(201).send({queued:true});
   });
