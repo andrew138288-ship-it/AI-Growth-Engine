@@ -15,6 +15,11 @@ enum WorkspaceRole {
 }
 
 enum SocialPlatform {
+  TWITCH
+  DISCORD
+  SNAPCHAT
+  KWAI
+  LEMON8
   INSTAGRAM
   FACEBOOK
   TIKTOK
