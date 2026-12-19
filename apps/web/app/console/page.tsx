@@ -1,6 +1,6 @@
 "use client";
 
-import { Cockpit } from "./growth-flow";
+import { Cockpit } from "./operations-desk";
 import { Schedule } from "./schedule";
 import { Media } from "./media";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -36,8 +36,8 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
 }
 
 const sections: { id: Section; label: string }[] = [
-  { id: "overview", label: "驾驶舱" },
-  { id: "research", label: "市场情报" },
+  { id: "overview", label: "今日概览" },
+  { id: "research", label: "研究中心" },
   { id: "competitors", label: "竞品监控" },
   { id: "content", label: "AI 内容工厂" },
   { id: "accounts", label: "平台账号" },
@@ -369,26 +369,26 @@ export default function ConsolePage() {
   }
 
   return (
-    <main className="console-shell">
+    <main className={section==="overview"?"console-shell new-desk":"console-shell"}>
       <aside className="console-sidebar">
-        <a className="console-brand" href="/"><span className="console-brand-mark">G</span> Growth Engine</a>
+        <a className="console-brand" href="/"><span className="console-brand-mark">✳</span> Growth Engine</a>
         <div className="console-kicker">WORKSPACE</div>
         <div className="workspace-chip"><span className="live-dot" />{session.workspace.name}</div>
         <nav>{sections.map(item => <button key={item.id} className={section === item.id ? "console-nav active" : "console-nav"} onClick={() => setSection(item.id)}>{item.label}</button>)}</nav>
         <div className="console-user"><strong>{session.user.name}</strong><span>{session.workspace.role}</span><button onClick={() => window.location.reload()}>退出登录</button></div>
       </aside>
       <section className="console-main">
-        <header className="console-header">
+        {section!=="overview"&&<header className="console-header">
           <div><div className="console-kicker">OPERATIONS / {section.toUpperCase()}</div><h1>{sections.find(x => x.id === section)?.label}</h1></div>
           <span className="phase-pill">{session.workspace.name}</span>
-        </header>
+        </header>}
         {notice && <div className="console-alert success">{notice}</div>}
         {error && <div className="console-alert error">{error}</div>}
         {section === "overview" && <div className="console-overview">
           <Cockpit accounts={accounts} runs={researchRuns} drafts={contentDrafts} posts={posts}
             refresh={()=>void loadSection()} manage={name=>{setPlatform(name.toUpperCase());setSection("accounts")}}
             research={channel=>{setResearchQuery(channel?channel+" 市场需求、热门话题与用户痛点":"");setSection("research")}}
-            topics={(channel,topic)=>{if(channel)setContentPlatform(channel.toUpperCase());if(topic)setContentTopic(topic.slice(0,240));setSection("content")}}/>
+            topics={(channel,topic)=>{if(channel)setContentPlatform(channel.toUpperCase());if(topic){setContentTopic(topic.slice(0,240));setNotice("已将研究主题填入内容工厂")};setSection("content")}}/>
         </div>}
         {section === "research" && <div className="console-content"><ResearchLab token={session.token} useTopic={text=>{setContentContext(text.slice(0,1500));setSection("content")}}/>
           <form className="console-inline-form" onSubmit={runResearch}>
