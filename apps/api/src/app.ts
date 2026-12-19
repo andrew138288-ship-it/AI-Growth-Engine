@@ -130,6 +130,48 @@ export async function buildApp(): Promise<FastifyInstance> {
     return { user, workspaceId: auth.workspaceId, role: auth.role };
   });
 
+  app.get("/members", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    return prisma.membership.findMany({
+      where: { workspaceId: auth.workspaceId },
+      select: {
+        id: true,
+        role: true,
+        createdAt: true,
+        user: { select: { id: true, email: true, name: true, isActive: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+  });
+
+  app.patch("/members/:id/role", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (auth.role !== "OWNER" && auth.role !== "ADMIN") {
+      return reply.code(403).send({ error: "insufficient_role" });
+    }
+    const { id } = request.params as { id: string };
+    const parsed = z.object({ role: z.enum(["ADMIN", "OPERATOR", "VIEWER"]) }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const target = await prisma.membership.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!target) return reply.code(404).send({ error: "membership_not_found" });
+    if (target.role === "OWNER") return reply.code(409).send({ error: "workspace_owner_role_is_protected" });
+    if (auth.role === "ADMIN" && parsed.data.role === "ADMIN") {
+      return reply.code(403).send({ error: "only_owner_can_assign_admin_role" });
+    }
+    const updated = await prisma.membership.update({ where: { id }, data: { role: parsed.data.role } });
+    await prisma.auditLog.create({
+      data: {
+        workspaceId: auth.workspaceId,
+        actorId: auth.sub,
+        action: "membership.role_updated",
+        resource: "membership",
+        resourceId: id,
+        details: { previousRole: target.role, newRole: parsed.data.role },
+      },
+    });
+    return { id: updated.id, role: updated.role };
+  });
+
   app.get("/workspace", { preHandler: requireAuth }, async (request) => {
     const auth = request.user as AuthUser;
     return prisma.workspace.findUnique({
