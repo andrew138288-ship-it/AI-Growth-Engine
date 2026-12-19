@@ -65,6 +65,13 @@ enum ResearchStatus {
   FAILED
 }
 
+enum ContentStatus {
+  DRAFT
+  IN_REVIEW
+  APPROVED
+  REJECTED
+}
+
 model User {
   id           String       @id @default(cuid())
   email        String       @unique
@@ -90,6 +97,7 @@ model Workspace {
   auditEvents  AuditLog[]
   researchRuns ResearchRun[]
   competitors  CompetitorWatch[]
+  contentDrafts ContentDraft[]
 }
 
 model Membership {
@@ -222,4 +230,28 @@ model CompetitorWatch {
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, isActive, name])
+}
+
+model ContentDraft {
+  id                String        @id @default(cuid())
+  workspaceId       String
+  platform          SocialPlatform
+  language          String
+  goal              String
+  tone              String
+  topic             String
+  audience          String
+  title             String
+  body              String
+  hashtags          String[]      @default([])
+  status            ContentStatus @default(DRAFT)
+  aiModel           String
+  providerResponseId String?
+  reviewNote        String?
+  reviewedAt        DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  workspace         Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status, createdAt])
 }
