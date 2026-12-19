@@ -19,6 +19,7 @@ const loginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 const platformSchema = z.enum([
+  "TWITCH","DISCORD","SNAPCHAT","KWAI","LEMON8",
   "INSTAGRAM", "FACEBOOK", "TIKTOK", "YOUTUBE", "LINKEDIN", "X", "REDDIT", "PINTEREST", "THREADS",
 ]);
 const taskSchema = z.object({
