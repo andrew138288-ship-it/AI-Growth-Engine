@@ -1,5 +1,6 @@
 "use client";
 
+import { Media } from "./media";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
@@ -61,6 +62,8 @@ export default function ConsolePage() {
   const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
+  const [topics,setTopics]=useState<{title:string;url:string}[]>([]);
+  const [posts,setPosts]=useState<{id:string;title:string;status:string;community:string;due:string;result?:string}[]>([]);
   const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);
   const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");
   const [contentLanguage, setContentLanguage] = useState("English");
@@ -101,7 +104,13 @@ export default function ConsolePage() {
       if (section === "audit") setAudit(await request<Audit[]>("/audit-logs", session.token));
       if (section === "research") setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
       if (section === "competitors") setCompetitors(await request<Competitor[]>("/competitors", session.token));
-      if (section === "content") setContentDrafts(await request<ContentDraft[]>("/content", session.token));
+      if (section === "content") {
+        const [drafts,ideas,history,accounts]=await Promise.all([
+          request<ContentDraft[]>("/content",session.token),request<typeof topics>("/topics",session.token),
+          request<typeof posts>("/publications",session.token),request<Account[]>("/accounts",session.token)
+        ]);
+        setContentDrafts(drafts);setTopics(ideas);setPosts(history);setAccounts(accounts);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this section");
     }
@@ -148,12 +157,38 @@ export default function ConsolePage() {
     } finally { setBusy(false); }
   }
 
+  async function act(path:string,data:unknown){
+    if(!session)return;
+    setBusy(true);setError("");
+    try{await request(path,session.token,{method:"POST",body:JSON.stringify(data)});await loadSection();}
+    catch(e){setError(e instanceof Error?e.message:"Request failed");}
+    finally{setBusy(false);}
+  }
+
+  async function connectReddit(){
+    if(!session)return;
+    const popup=window.open("about:blank","_blank","popup,width=620,height=760");
+    if(!popup){setError("Enable popups for authorization");return;}
+    try{
+      const {url}=await request<{url:string}>("/reddit/start",session.token,{method:"POST",body:"{}"});
+      const receive=(e:MessageEvent)=>{
+        if(e.origin!==location.origin||e.source!==popup)return;
+        window.removeEventListener("message",receive);
+        if(!e.data?.code||e.data.state!==new URL(url).searchParams.get("state")){setError("Authorization cancelled");return;}
+        void act("/reddit/finish",e.data);
+      };
+      window.addEventListener("message",receive);
+      setTimeout(()=>window.removeEventListener("message",receive),600000);
+      popup.location.href=url;
+    }catch(e){popup.close();setError(e instanceof Error?e.message:"Authorization failed");}
+  }
+
   async function generateContent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const draft = await request<ContentDraft>("/content/generate", session.token, {
+      await request<ContentDraft>("/content/generate", session.token, {
         method: "POST",
         body: JSON.stringify({
           platform: contentPlatform,
@@ -167,7 +202,7 @@ export default function ConsolePage() {
       });
       setNotice("AI draft generated. Review it before submitting for approval.");
       setContentTopic("");
-      setContentDrafts([draft, ...await request<ContentDraft[]>("/content", session.token)]);
+      setContentDrafts(await request<ContentDraft[]>("/content", session.token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Content generation failed. Check your OpenAI integration.");
     } finally { setBusy(false); }
@@ -341,6 +376,19 @@ export default function ConsolePage() {
           <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th><th>Action</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website && /^https?:\/\//i.test(x.website) ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td><td><button className="table-action" disabled={busy} onClick={()=>void researchCompetitor(x)}>Research ↗</button><button className="table-action" disabled={busy} onClick={()=>void schedule(x)}>{x.nextCheckAt?"Pause daily checks":"Enable daily search (uses credits)"}</button>{x.nextCheckAt && <small>Next due {new Date(x.nextCheckAt).toLocaleString()} · See Market research for results</small>}</td></tr>)}{competitors.length===0&&<tr><td colSpan={5} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
         </div>}
         {section === "content" && <div className="console-content">
+          <section className="console-inline-form">
+            <h2>Topics from recent evidence</h2>
+            {!topics.length&&<p>Run market research to collect source headlines.</p>}
+            {topics.map(t=><p key={t.title}><button className="table-action" onClick={()=>setContentTopic(t.title.slice(0,240))}>{t.title}</button> <a href={t.url} target="_blank" rel="noreferrer">Source ↗</a></p>)}
+          </section>
+          <section className="console-inline-form">
+            <h2>Reddit publishing</h2>
+            <button className="table-action" onClick={()=>void connectReddit()}>Connect Reddit</button>
+            <button className="table-action" onClick={()=>void loadSection()}>Refresh history</button>
+            {!posts.length&&<p>Approve a Reddit draft to schedule a text post.</p>}
+            {posts.map(p=><p key={p.id}>{p.title} · r/{p.community} · {new Date(p.due).toLocaleString()} · {p.status} {p.result}
+            {p.status==="QUEUED"&&<button className="table-action" onClick={()=>void act("/publications/"+p.id+"/cancel",{})}>Cancel</button>}</p>)}
+          </section>
           <form className="console-inline-form" onSubmit={generateContent}>
             <h2>Generate platform-ready social copy</h2>
             <div className="form-row research-form-row">
@@ -365,9 +413,21 @@ export default function ConsolePage() {
               {d.status === "DRAFT" || d.status === "REJECTED" ? <button className="table-action" disabled={busy} onClick={()=>void contentAction(d.id,"submit")}>Submit for review</button> : null}
               {d.status === "IN_REVIEW" && (session.workspace.role === "OWNER" || session.workspace.role === "ADMIN") ? <><button className="table-action" disabled={busy} onClick={()=>void contentAction(d.id,"approve")}>Approve</button><button className="table-action reject-action" disabled={busy} onClick={()=>void contentAction(d.id,"reject")}>Reject</button></> : null}
             </div>
+            <Media title={d.title} body={d.body} tags={d.hashtags}/>
+            {d.status==="APPROVED"&&d.platform==="REDDIT"&&<form className="console-inline-form" onSubmit={e=>{
+              e.preventDefault();
+              const data=new FormData(e.currentTarget);
+              void act("/publications",{draftId:d.id,accountId:data.get("account"),community:data.get("community"),due:new Date(String(data.get("due"))).toISOString(),confirm:true});
+            }}>
+              <label>Reddit account<select name="account" required><option value="">Choose account</option>{accounts.filter(a=>a.platform==="REDDIT"&&a.status==="CONNECTED").map(a=><option key={a.id} value={a.id}>{a.displayName}</option>)}</select></label>
+              <label>Subreddit without r/<input name="community" required pattern="[A-Za-z0-9_]{2,21}"/></label>
+              <label>Local date and time<input name="due" type="datetime-local" required/></label>
+              <label><input type="checkbox" required/> I checked the community rules and authorize publishing this title and body only.</label>
+              <button disabled={busy} className="primary-button">Schedule Reddit post</button>
+            </form>}
           </article>)}{contentDrafts.length===0&&<div className="empty-content">No content drafts yet. Configure OpenAI and generate your first draft.</div>}</div>
         </div>}
-        {section === "accounts" && <div className="console-content">
+        {section === "accounts" && <div className="console-content"><button className="primary-button" onClick={()=>void connectReddit()}>Connect Reddit</button>
           <form className="console-inline-form" onSubmit={e=>submit(e,"/accounts",{platform,displayName,profileUrl:profileUrl || undefined},"Social account added to inventory.")}>
             <h2>Add social account</h2><div className="form-row">
               <label>Platform<select value={platform} onChange={e=>setPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS"].map(x=><option key={x}>{x}</option>)}</select></label>
