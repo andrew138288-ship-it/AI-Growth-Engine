@@ -1,7 +1,7 @@
 {
   "name": "ai-growth-engine",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "packageManager": "pnpm@9.15.4",
   "engines": { "node": ">=22.0.0" },
   "scripts": {
@@ -10,6 +10,9 @@
     "lint": "turbo lint",
     "typecheck": "turbo typecheck",
     "test": "turbo test",
+    "db:generate": "pnpm --filter @growth/api db:generate",
+    "db:push": "pnpm --filter @growth/api db:push",
+    "db:seed": "pnpm --filter @growth/api db:seed",
     "format": "prettier --write ."
   },
   "devDependencies": {
