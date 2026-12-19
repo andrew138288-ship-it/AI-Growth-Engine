@@ -47,6 +47,42 @@ const sections: { id: Section; label: string }[] = [
   { id: "audit", label: "Audit log" },
 ];
 
+type LabData={skills:{id:string;label:string}[];sources:{path:string;label:string;param:string}[]};
+function ResearchLab({token,useTopic}:{token:string;useTopic:(topic:string)=>void}){
+  const [data,setData]=useState<LabData>({skills:[],sources:[]});
+  const [skill,choose]=useState("outlier-post-finder");
+  const [source,select]=useState("paste");
+  const [busy,working]=useState(false);
+  const [error,fail]=useState("");
+  const [report,show]=useState("");
+  const raw=skill==="scrapecreators-api";
+  useEffect(()=>{request<LabData>("/research/skills",token).then(setData).catch(()=>fail("无法读取工作流"));},[token]);
+  async function run(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();working(true);show("");fail("");
+    const form=new FormData(e.currentTarget);
+    try{
+      const output=await request<{result:string;truncated:boolean}>("/research/skills/run",token,{method:"POST",body:JSON.stringify({skill,source,value:form.get("value"),goal:form.get("goal")||""})});
+      show((output.truncated?"仅使用前 32000 字符，样本已截断。\\n":"")+output.result);
+    }catch(err){fail(err instanceof Error?err.message:"执行失败");}finally{working(false);}
+  }
+  return <form className="console-inline-form" onSubmit={run}>
+    <h2>社媒研究工作台 · {data.skills.length} 项</h2>
+    <label>研究工作流<select disabled={busy} value={skill} onChange={e=>{choose(e.target.value);show("");if(e.target.value==="scrapecreators-api"&&source==="paste")select(data.sources[0]!.path);}}>
+      {data.skills.map(x=><option key={x.id} value={x.id}>{x.label}</option>)}</select></label>
+    <label>数据来源<select disabled={busy} value={source} onChange={e=>{select(e.target.value);show("")}}>
+      {!raw&&<option value="paste">粘贴已有数据</option>}{data.sources.map(x=><option key={x.path} value={x.path}>{x.label}</option>)}</select></label>
+    <label>{source==="paste"?"公开样本、字幕、评论或 CSV":({url:"公开帖子完整链接",handle:"账号名（不含 @）"} as Record<string,string>)[data.sources.find(x=>x.path===source)?.param||""]||"检索关键词"}
+      <textarea key={source} required rows={3} name="value" maxLength={source==="paste"?32000:500} disabled={busy}/></label>
+    {!raw&&<label>分析目标<input name="goal" maxLength={500} placeholder="例如：识别跨境卖家的前三个运营痛点"/></label>}
+    <small>{source!=="paste"?"查询将使用 ScrapeCreators 额度。":""}{!raw?"样本将提交给 OpenAI 分析。":"仅获取数据，不调用模型。"}</small>
+    <button className="primary-button" disabled={busy||!data.skills.length}>{busy?"处理中…":"执行工作流"}</button>
+    {error&&<p role="alert">{error}</p>}
+    {report&&<><textarea rows={14} readOnly value={report} onFocus={e=>e.target.select()}/>
+    <a download={skill+".txt"} href={"data:text/plain;charset=utf-8,"+encodeURIComponent(report)}>下载结果</a>
+    {!raw&&<button type="button" className="table-action" onClick={()=>useTopic(report)}>送入内容工厂作为参考</button>}</>}
+  </form>
+}
+
 export default function ConsolePage() {
   const [session, setSession] = useState<UserSession | null>(null);
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -353,7 +389,7 @@ export default function ConsolePage() {
             {[["Social accounts","Register the channels your team operates.","accounts"],["API integrations","Securely store provider credentials.","integrations"],["Task center","Queue research and content work.","tasks"],["Team & roles","Manage workspace access.","team"]].map(([title,desc,id])=><button key={id} className="console-tile" onClick={()=>setSection(id as Section)}><span>OPEN MODULE ↗</span><h3>{title}</h3><p>{desc}</p></button>)}
           </div>
         </div>}
-        {section === "research" && <div className="console-content">
+        {section === "research" && <div className="console-content"><ResearchLab token={session.token} useTopic={text=>{setContentContext(text.slice(0,1500));setSection("content")}}/>
           <form className="console-inline-form" onSubmit={runResearch}>
             <h2>Run evidence-backed market research</h2>
             <div className="form-row research-form-row">
