@@ -31,7 +31,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
       - run: pnpm --filter @growth/api db:push
-      - name: Check isolation, research, topics, simulated four-channel OAuth and publication lifecycle
+      - name: Check isolation, research, topics, 14 destinations and simulated OAuth and publication lifecycle
         working-directory: apps/api
         run: |
           node --import tsx --input-type=module <<'JS'
@@ -132,6 +132,11 @@ jobs:
             const videoUrl="https://media.example.org/test.mp4";
             const received=[];
             globalThis.fetch=async (url,init)=>{
+              if(url.endsWith("/helix/users"))return Response.json({data:[{id:"42",display_name:"Streamer"}]});
+              if(url.endsWith("/helix/chat/messages")){
+                assert.equal(JSON.parse(init.body).broadcaster_id,"42");
+                received.push("TWITCH");return Response.json({data:[{is_sent:true,message_id:"twitch-id"}]});
+              }
               if(url.endsWith("/access_token")||url.includes("/token"))return Response.json({access_token:"access",refresh_token:"refresh",open_id:"creator"});
               if(url.includes("/me/accounts"))return Response.json({data:[{name:"Page",id:"567",tasks:["CREATE_CONTENT"],access_token:"page-secret"}]});
               if(url.includes("/channels?"))return Response.json({items:[{id:"channel",snippet:{title:"Test channel"}}]});
@@ -158,7 +163,7 @@ jobs:
               }
               throw Error("Unexpected endpoint");
             };
-            for(const platform of ["FACEBOOK","TIKTOK","YOUTUBE"]){
+            for(const platform of ["FACEBOOK","TIKTOK","YOUTUBE","TWITCH"]){
               process.env[platform+"_CLIENT_ID"]="fixture";
               process.env[platform+"_CLIENT_SECRET"]="fixture";
               const base="/channels/"+platform;
@@ -172,14 +177,50 @@ jobs:
               const settings={platform,url:videoUrl,duration:10,privacy:platform==="TIKTOK"?"SELF_ONLY":"private",kids:false,consent:true,paid:false,brand:false,ai:false};
               const queue={draftId:item.id,accountId:connected.id,due:post.due,confirm:true,settings};
               await check("POST","/publications",409,a.token,{...queue,accountId:account.id});
-              if(platform!=="FACEBOOK")await check("POST","/publications",400,a.token,{...queue,settings:{...settings,url:"https://other.example.org/test.mp4"}});
+              if(["TIKTOK","YOUTUBE"].includes(platform))await check("POST","/publications",400,a.token,{...queue,settings:{...settings,url:"https://other.example.org/test.mp4"}});
               await check("POST","/publications",201,a.token,queue);
             }
             await prisma.publication.updateMany({where:{status:"QUEUED",workspaceId:a.workspace.id},data:{due:new Date(0)}});
             await Promise.all([dispatch(),dispatch()]);
-            assert.deepEqual(received.sort(),["FACEBOOK","TIKTOK","YOUTUBE"]);
+            assert.deepEqual(received.sort(),["FACEBOOK","TIKTOK","TWITCH","YOUTUBE"]);
             const finalJobs=await check("GET","/publications",200,a.token);
-            assert.deepEqual(finalJobs.filter(x=>x.platform!=="REDDIT"&&x.status==="SUBMITTED").map(x=>x.result).sort(),["fb-id","tt-id","yt-id"]);
+            assert.deepEqual(finalJobs.filter(x=>x.platform!=="REDDIT"&&x.status==="SUBMITTED").map(x=>x.result).sort(),["fb-id","tt-id","twitch-id","yt-id"]);
+            const bridges=["INSTAGRAM","X","LINKEDIN","PINTEREST","THREADS","DISCORD"];
+            const handoffs=["SNAPCHAT","KWAI","LEMON8"];
+            const sent=[];
+            globalThis.fetch=async (url,init)=>{
+              assert.equal(init.headers.Authorization,"test-postiz");
+              if(url.endsWith("/integrations"))return Response.json(bridges.map(id=>({id,name:id,identifier:id.toLowerCase(),disabled:false})));
+              if(url.endsWith("/upload-from-url"))return Response.json({id:"photo",path:"https://media.example.org/photo.jpg"});
+              assert.ok(url.endsWith("/posts"));
+              const item=JSON.parse(init.body).posts[0];
+              assert.equal(item.settings.__type,item.integration.id.toLowerCase());
+              if(item.integration.id==="PINTEREST")assert.equal(item.settings.board,"12345");
+              if(item.integration.id==="DISCORD")assert.equal(item.settings.channel,"12345");
+              if(item.integration.id==="INSTAGRAM")assert.equal(item.image[0].id,"photo");
+              sent.push(item.integration.id);return Response.json([{postId:"job-"+item.integration.id}]);
+            };
+            await check("POST","/integrations",201,a.token,{provider:"postiz",label:"Bridge",secret:"test-postiz"});
+            for(let i=0;i<2;i++)assert.equal((await check("POST","/postiz/sync",200,a.token,{})).count,6);
+            for(const platform of [...bridges,...handoffs]){
+              const manual=handoffs.includes(platform);
+              const channel=manual?await check("POST","/accounts",201,a.token,{platform,displayName:"Example"}):(await check("GET","/accounts",200,a.token)).find(x=>x.platform===platform);
+              const item=await prisma.contentDraft.create({data:{workspaceId:a.workspace.id,platform,title:"Test",body:"Example",language:"en",topic:"Demo",goal:"test",audience:"test",tone:"test",aiModel:"fixture",status:"APPROVED"}});
+              const settings={platform,destination:"12345",url:["INSTAGRAM","PINTEREST"].includes(platform)?"https://media.example.org/photo.jpg":""};
+              await check("POST","/publications",201,a.token,{accountId:channel.id,draftId:item.id,due:post.due,confirm:true,settings});
+            }
+            await prisma.publication.updateMany({where:{status:"QUEUED",workspaceId:a.workspace.id},data:{due:new Date(0)}});
+            await dispatch();await dispatch();
+            assert.deepEqual(sent.sort(),bridges.sort());
+            const allPosts=await check("GET","/publications",200,a.token);
+            assert.equal(new Set(allPosts.map(x=>x.platform)).size,14);
+            const tasks=allPosts.filter(x=>x.status==="HANDOFF");
+            assert.equal(tasks.length,3);
+            for(const task of tasks){
+              const endpoint="/publications/"+task.id+"/receipt";
+              await check("POST",endpoint,409,b.token,{url:"https://example.org/test"});
+              await check("POST",endpoint,200,a.token,{url:"https://example.org/test"});
+            }
             const payload = { type: "CUSTOM", title: "Isolation test" };
             const task = await check("POST", "/tasks", 201, a.token, payload);
             const cancel = "/tasks/" + task.id + "/cancel";
