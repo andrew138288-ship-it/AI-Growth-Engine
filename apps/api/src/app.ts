@@ -422,6 +422,154 @@ export async function buildApp(): Promise<FastifyInstance> {
     return reply.code(204).send();
   });
 
+  app.post("/content/generate", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const parsed = z.object({
+      platform: platformSchema,
+      language: z.string().trim().min(2).max(40).default("English"),
+      goal: z.string().trim().min(2).max(160),
+      tone: z.string().trim().min(2).max(100).default("clear, helpful and credible"),
+      topic: z.string().trim().min(3).max(240),
+      audience: z.string().trim().min(2).max(240),
+      keyPoints: z.array(z.string().trim().min(2).max(240)).max(12).default([]),
+      productContext: z.string().trim().max(1500).optional(),
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+
+    const integration = await prisma.apiIntegration.findFirst({
+      where: { workspaceId: auth.workspaceId, provider: "openai", status: { not: "DISABLED" }, secretCiphertext: { not: null }, secretIv: { not: null }, secretTag: { not: null } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!integration?.secretCiphertext || !integration.secretIv || !integration.secretTag) {
+      return reply.code(424).send({ error: "openai_api_key_not_configured" });
+    }
+
+    try {
+      const apiKey = decryptSecret({
+        secretCiphertext: integration.secretCiphertext,
+        secretIv: integration.secretIv,
+        secretTag: integration.secretTag,
+      });
+      const model = process.env.OPENAI_TEXT_MODEL ?? "gpt-6-luna";
+      const prompt = [
+        "Create one original, useful social media post for the requested audience.",
+        "Follow the selected platform's typical format and keep the language natural rather than generic.",
+        "Do not invent product claims, certifications, statistics, customer testimonials, or guarantees.",
+        "If the product context lacks evidence for a claim, omit the claim.",
+        "Return plain text using this exact structure:",
+        "TITLE: <short title>",
+        "POST:",
+        "<finished post copy>",
+        "HASHTAGS: <3-6 relevant hashtags>",
+        "",
+        `Platform: ${parsed.data.platform}`,
+        `Language: ${parsed.data.language}`,
+        `Goal: ${parsed.data.goal}`,
+        `Tone: ${parsed.data.tone}`,
+        `Topic: ${parsed.data.topic}`,
+        `Target audience: ${parsed.data.audience}`,
+        `Key points: ${parsed.data.keyPoints.join("; ") || "None supplied"}`,
+        `Product context: ${parsed.data.productContext || "None supplied"}`,
+      ].join("\n");
+      const response = await fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          instructions: "You are a careful international social media copywriter. Avoid unsupported claims and respect platform community norms.",
+          input: prompt,
+          max_output_tokens: 1200,
+          store: false,
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!response.ok) {
+        return reply.code(response.status === 429 ? 429 : 502).send({ error: "content_provider_error", providerStatus: response.status });
+      }
+      const result = await response.json() as {
+        id?: string;
+        output_text?: string;
+        output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
+      };
+      const generated = result.output_text ?? (result.output ?? [])
+        .flatMap(item => item.content ?? [])
+        .filter(item => item.type === "output_text" && item.text)
+        .map(item => item.text)
+        .join("\n");
+      if (!generated.trim()) return reply.code(502).send({ error: "empty_content_provider_response" });
+      const firstLine = generated.split("\n").find(line => line.trim()) ?? parsed.data.topic;
+      const title = firstLine.replace(/^TITLE:\s*/i, "").slice(0, 180) || parsed.data.topic;
+      const hashtags = Array.from(new Set(generated.match(/#[\p{L}\p{N}_]+/gu) ?? [])).slice(0, 12);
+      const draft = await prisma.contentDraft.create({
+        data: {
+          workspaceId: auth.workspaceId,
+          platform: parsed.data.platform,
+          language: parsed.data.language,
+          goal: parsed.data.goal,
+          tone: parsed.data.tone,
+          topic: parsed.data.topic,
+          audience: parsed.data.audience,
+          title,
+          body: generated.slice(0, 12000),
+          hashtags,
+          aiModel: model,
+          providerResponseId: result.id,
+        },
+      });
+      await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "content.generated", resource: "content_draft", resourceId: draft.id } });
+      return reply.code(201).send(draft);
+    } catch {
+      return reply.code(502).send({ error: "content_generation_failed" });
+    }
+  });
+
+  app.get("/content", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    const query = z.object({
+      status: z.enum(["DRAFT", "IN_REVIEW", "APPROVED", "REJECTED"]).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(30),
+    }).parse(request.query);
+    return prisma.contentDraft.findMany({
+      where: { workspaceId: auth.workspaceId, ...(query.status ? { status: query.status } : {}) },
+      orderBy: { createdAt: "desc" },
+      take: query.limit,
+    });
+  });
+
+  app.post("/content/:id/submit-review", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const { id } = request.params as { id: string };
+    const draft = await prisma.contentDraft.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!draft) return reply.code(404).send({ error: "content_draft_not_found" });
+    if (draft.status !== "DRAFT" && draft.status !== "REJECTED") return reply.code(409).send({ error: "content_not_submittable" });
+    const updated = await prisma.contentDraft.update({ where: { id }, data: { status: "IN_REVIEW", reviewNote: null, reviewedAt: null } });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "content.submitted_for_review", resource: "content_draft", resourceId: id } });
+    return updated;
+  });
+
+  app.post("/content/:id/decision", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (auth.role !== "OWNER" && auth.role !== "ADMIN") return reply.code(403).send({ error: "approval_requires_owner_or_admin" });
+    const { id } = request.params as { id: string };
+    const parsed = z.object({ decision: z.enum(["APPROVE", "REJECT"]), note: z.string().trim().max(1000).optional() }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const draft = await prisma.contentDraft.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!draft) return reply.code(404).send({ error: "content_draft_not_found" });
+    if (draft.status !== "IN_REVIEW") return reply.code(409).send({ error: "content_not_in_review" });
+    const updated = await prisma.contentDraft.update({
+      where: { id },
+      data: {
+        status: parsed.data.decision === "APPROVE" ? "APPROVED" : "REJECTED",
+        reviewNote: parsed.data.note ?? null,
+        reviewedAt: new Date(),
+      },
+    });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: parsed.data.decision === "APPROVE" ? "content.approved" : "content.rejected", resource: "content_draft", resourceId: id } });
+    return updated;
+  });
+
   app.get("/audit-logs", { preHandler: requireAuth }, async (request) => {
     const auth = request.user as AuthUser;
     const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(request.query);
