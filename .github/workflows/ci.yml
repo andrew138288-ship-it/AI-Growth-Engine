@@ -31,7 +31,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
       - run: pnpm --filter @growth/api db:push
-      - name: Check isolation, research, topics, simulated Reddit OAuth and publication lifecycle
+      - name: Check isolation, research, topics, simulated four-channel OAuth and publication lifecycle
         working-directory: apps/api
         run: |
           node --import tsx --input-type=module <<'JS'
@@ -127,6 +127,59 @@ jobs:
             assert.equal(submissions,1);
             const records=await check("GET","/publications",200,a.token);
             assert.deepEqual(records.map(x=>x.status).sort(),["CANCELLED","SUBMITTED"]);
+            process.env.PUBLISH_MEDIA_ORIGIN="https://media.example.org";
+            process.env.FACEBOOK_GRAPH_VERSION="v23.0";
+            const videoUrl="https://media.example.org/test.mp4";
+            const received=[];
+            globalThis.fetch=async (url,init)=>{
+              if(url.includes("access_token")||url.includes("/token"))return Response.json({access_token:"access",refresh_token:"refresh",open_id:"creator"});
+              if(url.includes("/me/accounts"))return Response.json({data:[{name:"Page",id:"567",tasks:["CREATE_CONTENT"],access_token:"page-secret"}]});
+              if(url.includes("/channels?"))return Response.json({items:[{id:"channel",snippet:{title:"Test channel"}}]});
+              if(url.includes("creator_info"))return Response.json({data:{creator_username:"user",privacy_level_options:["SELF_ONLY"],max_video_post_duration_sec:60}});
+              if(url.endsWith("/567/feed")){
+                assert.equal(init.headers.Authorization,"Bearer page-secret");
+                assert.equal(init.body.get("message"),"Example\n\nDraft body");
+                received.push("FACEBOOK");return Response.json({id:"fb-id"});
+              }
+              if(url.includes("video/init")){
+                const body=JSON.parse(init.body);
+                assert.equal(body.post_info.privacy_level,"SELF_ONLY");
+                assert.equal(body.source_info.video_url,videoUrl);
+                received.push("TIKTOK");return Response.json({data:{publish_id:"tt-id"}});
+              }
+              if(url===videoUrl)return new Response("mock",{headers:{"Content-Type":"video/mp4","Content-Length":"4"}});
+              if(url.includes("uploadType=resumable")){
+                assert.equal(JSON.parse(init.body).status.privacyStatus,"private");
+                return new Response(null,{headers:{location:"https://www.googleapis.com/fixture"}});
+              }
+              if(url==="https://www.googleapis.com/fixture"){
+                assert.equal(init.method,"PUT");assert.equal(await new Response(init.body).text(),"mock");
+                received.push("YOUTUBE");return Response.json({id:"yt-id"});
+              }
+              throw Error("Unexpected endpoint");
+            };
+            for(const platform of ["FACEBOOK","TIKTOK","YOUTUBE"]){
+              process.env[platform+"_CLIENT_ID"]="fixture";
+              process.env[platform+"_CLIENT_SECRET"]="fixture";
+              const base="/channels/"+platform;
+              const login=await check("POST",base+"/start",200,a.token,{});
+              const auth={state:new URL(login.url).searchParams.get("state"),code:"code"};
+              await check("POST",base+"/finish",403,b.token,auth);
+              await check("POST",base+"/finish",200,a.token,auth);
+              await check("POST",base+"/finish",403,a.token,auth);
+              const connected=(await check("GET","/accounts",200,a.token)).find(x=>x.platform===platform);
+              const item=await prisma.contentDraft.create({data:{workspaceId:a.workspace.id,platform,title:"Example",body:"Draft body",language:"en",topic:"Example",goal:"test",audience:"test",tone:"test",aiModel:"fixture",status:"APPROVED"}});
+              const settings={platform,url:videoUrl,duration:10,privacy:platform==="TIKTOK"?"SELF_ONLY":"private",kids:false,consent:true,paid:false,brand:false,ai:false};
+              const queue={draftId:item.id,accountId:connected.id,due:post.due,confirm:true,settings};
+              await check("POST","/publications",409,a.token,{...queue,accountId:account.id});
+              if(platform!=="FACEBOOK")await check("POST","/publications",400,a.token,{...queue,settings:{...settings,url:"https://other.example.org/test.mp4"}});
+              await check("POST","/publications",201,a.token,queue);
+            }
+            await prisma.publication.updateMany({where:{status:"QUEUED",workspaceId:a.workspace.id},data:{due:new Date(0)}});
+            await Promise.all([dispatch(),dispatch()]);
+            assert.deepEqual(received.sort(),["FACEBOOK","TIKTOK","YOUTUBE"]);
+            const finalJobs=await check("GET","/publications",200,a.token);
+            assert.deepEqual(finalJobs.filter(x=>x.platform!=="REDDIT"&&x.status==="SUBMITTED").map(x=>x.result).sort(),["fb-id","tt-id","yt-id"]);
             const payload = { type: "CUSTOM", title: "Isolation test" };
             const task = await check("POST", "/tasks", 201, a.token, payload);
             const cancel = "/tasks/" + task.id + "/cancel";
