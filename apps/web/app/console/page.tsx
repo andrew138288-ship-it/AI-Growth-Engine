@@ -57,7 +57,8 @@ export default function ConsolePage() {
   const [audit, setAudit] = useState<Audit[]>([]);
   const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
-  const [competitors, setCompetitors] = useState<Competitor[]>([]);\n  const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);\n  const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");\n  const [contentLanguage, setContentLanguage] = useState("English");\n  const [contentGoal, setContentGoal] = useState("Build awareness and engagement");\n  const [contentTone, setContentTone] = useState("clear, helpful and credible");\n  const [contentTopic, setContentTopic] = useState("");\n  const [contentAudience, setContentAudience] = useState("");\n  const [contentContext, setContentContext] = useState("");
+  const [competitors, setCompetitors] = useState<Competitor[]>([]);
+  const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);\n  const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");\n  const [contentLanguage, setContentLanguage] = useState("English");\n  const [contentGoal, setContentGoal] = useState("Build awareness and engagement");\n  const [contentTone, setContentTone] = useState("clear, helpful and credible");\n  const [contentTopic, setContentTopic] = useState("");\n  const [contentAudience, setContentAudience] = useState("");\n  const [contentContext, setContentContext] = useState("");
   const [researchCategory, setResearchCategory] = useState("MARKET");
   const [researchQuery, setResearchQuery] = useState("");
   const [researchCountry, setResearchCountry] = useState("");
@@ -89,7 +90,8 @@ export default function ConsolePage() {
       if (section === "team") setMembers(await request<Member[]>("/members", session.token));
       if (section === "audit") setAudit(await request<Audit[]>("/audit-logs", session.token));
       if (section === "research") setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
-      if (section === "competitors") setCompetitors(await request<Competitor[]>("/competitors", session.token));\n      if (section === "content") setContentDrafts(await request<ContentDraft[]>("/content", session.token));
+      if (section === "competitors") setCompetitors(await request<Competitor[]>("/competitors", session.token));
+      if (section === "content") setContentDrafts(await request<ContentDraft[]>("/content", session.token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this section");
     }
