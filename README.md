@@ -55,6 +55,15 @@ Authenticated endpoints require `Authorization: Bearer <token>`. Write operation
 
 Configure a Tavily credential through the console using provider name `tavily`. Research uses Tavily's official Search API and stores the source title, URL, snippet, relevance score and retrieval timestamp. Automated recurring competitor monitoring and alerting are still pending.
 
+## P2 API
+
+- `POST /content/generate` — generate platform-oriented text copy with the OpenAI Responses API.
+- `GET /content` — list workspace content drafts.
+- `POST /content/:id/submit-review` — submit a draft for human review.
+- `POST /content/:id/decision` — OWNER/ADMIN approval or rejection.
+
+Configure an OpenAI credential through API integrations using provider name `openai`. Generated copy is saved as a draft; no social publishing is performed. Image/video generation, subtitle rendering and advanced content QA remain pending.
+
 ## Principles
 
 1. Official APIs and platform terms first; no credential scraping or bypassing platform controls.
