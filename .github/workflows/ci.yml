@@ -132,7 +132,7 @@ jobs:
             const videoUrl="https://media.example.org/test.mp4";
             const received=[];
             globalThis.fetch=async (url,init)=>{
-              if(url.includes("access_token")||url.includes("/token"))return Response.json({access_token:"access",refresh_token:"refresh",open_id:"creator"});
+              if(url.endsWith("/access_token")||url.includes("/token"))return Response.json({access_token:"access",refresh_token:"refresh",open_id:"creator"});
               if(url.includes("/me/accounts"))return Response.json({data:[{name:"Page",id:"567",tasks:["CREATE_CONTENT"],access_token:"page-secret"}]});
               if(url.includes("/channels?"))return Response.json({items:[{id:"channel",snippet:{title:"Test channel"}}]});
               if(url.includes("creator_info"))return Response.json({data:{creator_username:"user",privacy_level_options:["SELF_ONLY"],max_video_post_duration_sec:60}});
