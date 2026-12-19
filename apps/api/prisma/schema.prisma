@@ -262,6 +262,7 @@ model ContentDraft {
 }
 
 model SocialGrant {
+  provider String @default("REDDIT")
   id String @id @default(cuid())
   workspaceId String
   userId String
@@ -272,6 +273,8 @@ model SocialGrant {
 }
 
 model Publication {
+  platform String @default("REDDIT")
+  settings Json?
   id String @id @default(cuid())
   workspaceId String
   userId String
