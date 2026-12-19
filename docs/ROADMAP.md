@@ -1,12 +1,17 @@
 # Delivery roadmap
 
 ## P0 — Foundation
-- [x] Independent repository initialized.
-- [x] Monorepo scaffold and local PostgreSQL/Redis services.
+- [x] Independent repository and monorepo scaffold.
+- [x] Local PostgreSQL and Redis services.
 - [x] Web control-panel shell and API health/readiness endpoints.
-- [ ] Database migrations, dependency health checks and automated tests.
-- [ ] Authentication, RBAC, audit events and secret-management baseline.
-- [ ] Verify install, build and startup in a clean Windows environment.
+- [x] Workspace, user, membership/RBAC, social account, API integration, task and audit-log data models.
+- [x] Email/password registration and login with workspace-owner bootstrap.
+- [x] Authenticated workspace, social-account, integration and task APIs.
+- [x] AES-256-GCM encryption for provider secrets; secret values are never returned by list APIs.
+- [ ] Add persistent background queue execution and retry/dead-letter policy.
+- [ ] Add refresh-token/session revocation and password reset.
+- [ ] Add web login and functional account/API/task management screens.
+- [ ] Verify install, migration, build and startup in a clean Windows environment.
 
 ## P1 — Intelligence
 - [ ] Source registry with provenance, retrieval time and terms notes.
@@ -23,10 +28,10 @@
 - [ ] Human approval queue and version history.
 
 ## P3 — Social operations
-- [ ] OAuth connection registry and encrypted token storage.
-- [ ] Per-platform capability/permission matrix.
+- [ ] OAuth connection registry and official-platform permission matrix.
 - [ ] Content calendar, timezone-aware scheduling and queue.
-- [ ] Publishing adapters with idempotency and retry controls.
+- [ ] Platform-specific content validation and publishing adapters.
+- [ ] Human approval before publishing and outbound actions.
 - [ ] Publish evidence, analytics snapshots and failure handling.
 
 ## Later
