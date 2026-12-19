@@ -34,6 +34,9 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
 
 const sections: { id: Section; label: string }[] = [
   { id: "overview", label: "Overview" },
+  { id: "research", label: "Market research" },
+  { id: "competitors", label: "Competitors" },
+  { id: "content", label: "AI content" },
   { id: "accounts", label: "Social accounts" },
   { id: "integrations", label: "API integrations" },
   { id: "tasks", label: "Task center" },
