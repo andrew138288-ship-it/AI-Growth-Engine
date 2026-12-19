@@ -11,8 +11,8 @@ type Task = { id: string; type: string; title: string; status: string; createdAt
 type Member = { id: string; role: string; user: { name: string; email: string; isActive: boolean } };
 type Audit = { id: string; action: string; resource: string; createdAt: string; actor?: { name: string } | null };
 type ResearchRun = { id: string; category: string; query: string; country?: string | null; industry?: string | null; answer?: string | null; status: string; resultCount: number; createdAt: string; _count?: { sources: number } };
-type ResearchResult = ResearchRun & { sources: { id: string; title: string; url: string; snippet: string; score?: number | null; publishedAt?: string | null }[] };
-type Competitor = { id: string; name: string; website?: string | null; platform?: string | null; handle?: string | null; notes?: string | null };
+type ResearchResult = ResearchRun & { error?: string; previousAt?: string; sources: { isNew?: boolean; id: string; title: string; url: string; snippet: string; score?: number | null; publishedAt?: string | null }[] };
+type Competitor = { nextCheckAt?: string | null; id: string; name: string; website?: string | null; platform?: string | null; handle?: string | null; notes?: string | null };
 type ContentDraft = { id: string; platform: string; language: string; goal: string; topic: string; title: string; body: string; status: string; hashtags: string[]; reviewNote?: string | null; createdAt: string };
 
 async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
@@ -140,7 +140,7 @@ export default function ConsolePage() {
           timeRange: researchTimeRange,
         }),
       });
-      setLatestResearch(result);
+      await openRun(result.id);
       setNotice(`Research completed: ${result.sources.length} sources captured.`);
       setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
     } catch (e) {
@@ -208,6 +208,26 @@ export default function ConsolePage() {
     } finally { setBusy(false); }
   }
 
+  async function openRun(id:string) {
+    if (!session) return;
+    setBusy(true); setError("");
+    try { setLatestResearch(await request<ResearchResult>("/research/runs/"+id, session.token)); }
+    catch { setError("Unable to load research evidence."); }
+    finally { setBusy(false); }
+  }
+
+  async function schedule(x:Competitor) {
+    if (!session) return;
+    setBusy(true); setError("");
+    try {
+      const result = await request<{nextCheckAt:string|null}>("/competitors/"+x.id+"/schedule",session.token,{
+        method:"PATCH",body:JSON.stringify({daily:!x.nextCheckAt})
+      });
+      setCompetitors(rows=>rows.map(row=>row.id===x.id?{...row,...result}:row));
+    } catch { setError("Could not change monitoring schedule."); }
+    finally { setBusy(false); }
+  }
+
   async function researchCompetitor(competitor: Competitor) {
     if (!session) return;
     setBusy(true); setError(""); setNotice("");
@@ -219,7 +239,7 @@ export default function ConsolePage() {
           query: `Analyze competitor ${competitor.name}: products, positioning, pricing signals, target audience, customer feedback and recent public marketing activity. Website: ${competitor.website ?? "not supplied"}. Social handle: ${competitor.handle ?? "not supplied"}.`,
         }),
       });
-      setLatestResearch(result);
+      await openRun(result.id);
       setSection("research");
       setNotice(`Competitor research completed for ${competitor.name}.`);
     } catch (e) {
@@ -305,8 +325,8 @@ export default function ConsolePage() {
             <button className="primary-button" disabled={busy}>Run research</button>
             <p className="console-muted">Uses the Tavily Search API. Add a provider named <strong>tavily</strong> under API integrations first. Each run stores source URLs, snippets, relevance scores and retrieval time. Search results are evidence, not verified market-size statistics.</p>
           </form>
-          {latestResearch && <article className="research-answer"><div className="console-kicker">LATEST RESEARCH · {latestResearch.category}</div><h3>{latestResearch.query}</h3><p>{latestResearch.answer ?? "No summary returned; review the source results below."}</p><div className="research-sources">{latestResearch.sources.map(s=><a key={s.id} href={s.url} target="_blank" rel="noreferrer"><strong>{s.title}</strong><span>{s.snippet}</span><small>{s.url}</small></a>)}</div></article>}
-          <div className="console-table-wrap"><table><thead><tr><th>Research run</th><th>Type</th><th>Market</th><th>Status</th><th>Sources</th></tr></thead><tbody>{researchRuns.map(r=><tr key={r.id}><td>{r.query}</td><td>{r.category}</td><td>{[r.country,r.industry].filter(Boolean).join(" · ") || "Global"}</td><td><span className="state-tag">{r.status}</span></td><td>{r._count?.sources ?? r.resultCount}</td></tr>)}{researchRuns.length===0&&<tr><td colSpan={5} className="empty-row">No research runs yet. Configure Tavily and run your first query.</td></tr>}</tbody></table></div>
+          {latestResearch && <article className="research-answer"><div className="console-kicker">RESEARCH EVIDENCE · {latestResearch.category}</div><h3>{latestResearch.query}</h3><p>{latestResearch.previousAt && "Compared with "+new Date(latestResearch.previousAt).toLocaleString()}</p><p>{latestResearch.error ?? latestResearch.answer ?? "No summary returned; review the source results below."}</p><div className="research-sources">{latestResearch.sources.map(s=><a key={s.id} href={s.url} target="_blank" rel="noreferrer"><strong>{s.isNew && "New source · "}{s.title}</strong><small>{s.publishedAt && new Date(s.publishedAt).toLocaleDateString()} {latestResearch.category==="CUSTOMER" && "Potential buyer · verify demand"} {latestResearch.category==="TREND" && "News signal · not measured growth"}</small><span>{s.snippet}</span><small>{s.url}</small></a>)}</div></article>}
+          <div className="console-table-wrap"><table><thead><tr><th>Research run</th><th>Type</th><th>Market</th><th>Status</th><th>Sources</th></tr></thead><tbody>{researchRuns.map(r=><tr key={r.id}><td><button className="table-action" disabled={busy} onClick={()=>void openRun(r.id)}>{r.query}</button><br/>{new Date(r.createdAt).toLocaleString()}</td><td>{r.category}</td><td>{[r.country,r.industry].filter(Boolean).join(" · ") || "Global"}</td><td><span className="state-tag">{r.status}</span></td><td>{r._count?.sources ?? r.resultCount}</td></tr>)}{researchRuns.length===0&&<tr><td colSpan={5} className="empty-row">No research runs yet. Configure Tavily and run your first query.</td></tr>}</tbody></table></div>
         </div>}
         {section === "competitors" && <div className="console-content">
           <form className="console-inline-form" onSubmit={e=>submit(e,"/competitors",{name:competitorName,website:competitorWebsite || undefined,platform:competitorPlatform,handle:competitorHandle || undefined},"Competitor added to your watchlist.")}>
@@ -318,7 +338,7 @@ export default function ConsolePage() {
               <button className="primary-button" disabled={busy}>Add competitor</button>
             </div><p className="console-muted">Watchlist registration is active. Automated monitoring and change alerts will be delivered in the next P1 increment using permitted public sources and official APIs.</p>
           </form>
-          <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th><th>Action</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td><td><button className="table-action" disabled={busy} onClick={()=>void researchCompetitor(x)}>Research ↗</button></td></tr>)}{competitors.length===0&&<tr><td colSpan={5} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
+          <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th><th>Action</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website && /^https?:\/\//i.test(x.website) ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td><td><button className="table-action" disabled={busy} onClick={()=>void researchCompetitor(x)}>Research ↗</button><button className="table-action" disabled={busy} onClick={()=>void schedule(x)}>{x.nextCheckAt?"Pause daily checks":"Enable daily search (uses credits)"}</button>{x.nextCheckAt && <small>Next due {new Date(x.nextCheckAt).toLocaleString()} · See Market research for results</small>}</td></tr>)}{competitors.length===0&&<tr><td colSpan={5} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
         </div>}
         {section === "content" && <div className="console-content">
           <form className="console-inline-form" onSubmit={generateContent}>
