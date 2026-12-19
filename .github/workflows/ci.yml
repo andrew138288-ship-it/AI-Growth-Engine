@@ -221,6 +221,41 @@ jobs:
               await check("POST",endpoint,409,b.token,{url:"https://example.org/test"});
               await check("POST",endpoint,200,a.token,{url:"https://example.org/test"});
             }
+            const catalog=await check("GET","/research/skills",200,a.token);
+            assert.equal(new Set(catalog.skills.map(x=>x.id)).size,13);
+            assert.equal(catalog.sources.length,16);
+            const lab="/research/skills/run";
+            const lookup={source:"v1/reddit/search",skill:"scrapecreators-api",value:"跨境运营"};
+            await check("POST",lab,424,a.token,lookup);
+            for(const provider of ["openai","scrapecreators"])
+              await check("POST","/integrations",201,a.token,{provider,label:"test",secret:"fixture-"+provider});
+            await check("POST",lab,424,b.token,lookup);
+            await check("POST",lab,400,a.token,{...lookup,source:"https://example.org/"});
+            let calls=0,analyses=0;
+            globalThis.fetch=async(url,options)=>{
+              if(url==="https://api.openai.com/v1/responses"){
+                const req=JSON.parse(options.body);
+                assert.ok(req.instructions.includes("name: "+catalog.skills[analyses].id));
+                assert.ok(req.input.includes("sample-data"));
+                assert.equal(options.headers.Authorization,"Bearer fixture-openai");
+                analyses++;
+                return Response.json({output:[{content:[{type:"output_text",text:"report"}]}]});
+              }
+              assert.equal(new URL(url).origin,"https://api.scrapecreators.com");
+              assert.equal(options.headers["x-api-key"],"fixture-scrapecreators");
+              calls++;return Response.json({success:true,text:"sample-data"});
+            };
+            for(const endpoint of catalog.sources){
+              const domain=endpoint.path.split("/")[1];
+              const value=endpoint.param==="url"?"https://www."+domain+".com/test":"example";
+              const out=await check("POST",lab,200,a.token,{...lookup,source:endpoint.path,value});
+              assert.ok(out.result.includes("sample-data"));
+            }
+            for(const item of catalog.skills.slice(0,12)){
+              const out=await check("POST",lab,200,a.token,{skill:item.id,source:analyses?"paste":lookup.source,value:"sample-data"});
+              assert.equal(out.result,"report");
+            }
+            assert.equal(calls,17);assert.equal(analyses,12);
             const payload = { type: "CUSTOM", title: "Isolation test" };
             const task = await check("POST", "/tasks", 201, a.token, payload);
             const cancel = "/tasks/" + task.id + "/cancel";
@@ -229,6 +264,7 @@ jobs:
             await check("POST", cancel, 409, a.token);
             const where = { userId_workspaceId: { userId: a.user.id, workspaceId: a.workspace.id } };
             await prisma.membership.update({ where, data: { role: "VIEWER" } });
+            await check("POST",lab,403,a.token,lookup);
             await check("GET", "/tasks", 200, a.token);
             await check("POST", "/tasks", 403, a.token, payload);
             await prisma.membership.delete({ where });
