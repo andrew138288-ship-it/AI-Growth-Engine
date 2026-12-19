@@ -26,10 +26,12 @@
 
 ## P2 — Content factory
 - [ ] Brand voice and product knowledge profiles.
-- [ ] Content briefs, localized copy and channel-specific variants.
-- [ ] Asset pipeline for images, short video, captions and voice.
-- [ ] Fact, brand, policy and rights review.
-- [ ] Human approval queue and version history.
+- [x] AI text copy generation with platform, language, goal, tone, topic and audience context.
+- [x] Persisted content drafts and OWNER/ADMIN human approval/rejection workflow.
+- [ ] Brand voice profiles, saved briefs and channel-specific localization variants.
+- [ ] Image/video asset generation and storage pipeline.
+- [ ] Subtitle rendering, transcription and voice/music workflow.
+- [ ] Automated fact, brand, policy and rights review beyond generation guardrails.
 
 ## P3 — Social operations
 - [ ] OAuth connection registry and official-platform permission matrix.
