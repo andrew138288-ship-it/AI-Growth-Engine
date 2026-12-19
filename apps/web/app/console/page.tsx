@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
-type Section = "overview" | "accounts" | "integrations" | "tasks" | "team" | "audit";
+type Section = "overview" | "research" | "competitors" | "accounts" | "integrations" | "tasks" | "team" | "audit";
 type UserSession = { token: string; user: { id: string; email: string; name: string }; workspace: { id: string; name: string; role: string } };
 type Account = { id: string; platform: string; displayName: string; profileUrl?: string | null; status: string };
 type Integration = { id: string; provider: string; label: string; status: string; metadata: Record<string, unknown> };
 type Task = { id: string; type: string; title: string; status: string; createdAt: string };
 type Member = { id: string; role: string; user: { name: string; email: string; isActive: boolean } };
 type Audit = { id: string; action: string; resource: string; createdAt: string; actor?: { name: string } | null };
+type ResearchRun = { id: string; category: string; query: string; country?: string | null; industry?: string | null; answer?: string | null; status: string; resultCount: number; createdAt: string; _count?: { sources: number } };
+type ResearchResult = ResearchRun & { sources: { id: string; title: string; url: string; snippet: string; score?: number | null; publishedAt?: string | null }[] };
+type Competitor = { id: string; name: string; website?: string | null; platform?: string | null; handle?: string | null; notes?: string | null };
 
 async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -50,6 +53,18 @@ export default function ConsolePage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [audit, setAudit] = useState<Audit[]>([]);
+  const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
+  const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
+  const [competitors, setCompetitors] = useState<Competitor[]>([]);
+  const [researchCategory, setResearchCategory] = useState("MARKET");
+  const [researchQuery, setResearchQuery] = useState("");
+  const [researchCountry, setResearchCountry] = useState("");
+  const [researchIndustry, setResearchIndustry] = useState("");
+  const [researchTimeRange, setResearchTimeRange] = useState("month");
+  const [competitorName, setCompetitorName] = useState("");
+  const [competitorWebsite, setCompetitorWebsite] = useState("");
+  const [competitorPlatform, setCompetitorPlatform] = useState("Instagram");
+  const [competitorHandle, setCompetitorHandle] = useState("");
   const [platform, setPlatform] = useState("INSTAGRAM");
   const [displayName, setDisplayName] = useState("");
   const [profileUrl, setProfileUrl] = useState("");
@@ -71,6 +86,8 @@ export default function ConsolePage() {
       if (section === "tasks") setTasks(await request<Task[]>("/tasks", session.token));
       if (section === "team") setMembers(await request<Member[]>("/members", session.token));
       if (section === "audit") setAudit(await request<Audit[]>("/audit-logs", session.token));
+      if (section === "research") setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
+      if (section === "competitors") setCompetitors(await request<Competitor[]>("/competitors", session.token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this section");
     }
@@ -91,6 +108,29 @@ export default function ConsolePage() {
       setNotice(`Signed in to ${result.workspace.name}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Authentication failed");
+    } finally { setBusy(false); }
+  }
+
+  async function runResearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await request<ResearchResult>("/research/search", session.token, {
+        method: "POST",
+        body: JSON.stringify({
+          category: researchCategory,
+          query: researchQuery,
+          country: researchCountry || undefined,
+          industry: researchIndustry || undefined,
+          timeRange: researchTimeRange,
+        }),
+      });
+      setLatestResearch(result);
+      setNotice(`Research completed: ${result.sources.length} sources captured.`);
+      setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Research request failed. Check that a Tavily API key is configured.");
     } finally { setBusy(false); }
   }
 
@@ -158,6 +198,34 @@ export default function ConsolePage() {
           <div className="console-grid">
             {[["Social accounts","Register the channels your team operates.","accounts"],["API integrations","Securely store provider credentials.","integrations"],["Task center","Queue research and content work.","tasks"],["Team & roles","Manage workspace access.","team"]].map(([title,desc,id])=><button key={id} className="console-tile" onClick={()=>setSection(id as Section)}><span>OPEN MODULE ↗</span><h3>{title}</h3><p>{desc}</p></button>)}
           </div>
+        </div>}
+        {section === "research" && <div className="console-content">
+          <form className="console-inline-form" onSubmit={runResearch}>
+            <h2>Run evidence-backed market research</h2>
+            <div className="form-row research-form-row">
+              <label>Research type<select value={researchCategory} onChange={e=>setResearchCategory(e.target.value)}>{["MARKET","COMPETITOR","TREND","CUSTOMER"].map(x=><option key={x}>{x}</option>)}</select></label>
+              <label>Country / market<input value={researchCountry} onChange={e=>setResearchCountry(e.target.value)} placeholder="Germany, United States…" /></label>
+              <label>Industry / product<input value={researchIndustry} onChange={e=>setResearchIndustry(e.target.value)} placeholder="Beauty, apparel, consumer electronics…" /></label>
+              <label>Time range<select value={researchTimeRange} onChange={e=>setResearchTimeRange(e.target.value)}>{["day","week","month","year"].map(x=><option key={x}>{x}</option>)}</select></label>
+            </div>
+            <label className="research-query-label">Research question<input required minLength={3} value={researchQuery} onChange={e=>setResearchQuery(e.target.value)} placeholder="What unmet demand and fast-growing product segments are emerging?" /></label>
+            <button className="primary-button" disabled={busy}>Run research</button>
+            <p className="console-muted">Uses the Tavily Search API. Add a provider named <strong>tavily</strong> under API integrations first. Each run stores source URLs, snippets, relevance scores and retrieval time. Search results are evidence, not verified market-size statistics.</p>
+          </form>
+          {latestResearch && <article className="research-answer"><div className="console-kicker">LATEST RESEARCH · {latestResearch.category}</div><h3>{latestResearch.query}</h3><p>{latestResearch.answer ?? "No summary returned; review the source results below."}</p><div className="research-sources">{latestResearch.sources.map(s=><a key={s.id} href={s.url} target="_blank" rel="noreferrer"><strong>{s.title}</strong><span>{s.snippet}</span><small>{s.url}</small></a>)}</div></article>}
+          <div className="console-table-wrap"><table><thead><tr><th>Research run</th><th>Type</th><th>Market</th><th>Status</th><th>Sources</th></tr></thead><tbody>{researchRuns.map(r=><tr key={r.id}><td>{r.query}</td><td>{r.category}</td><td>{[r.country,r.industry].filter(Boolean).join(" · ") || "Global"}</td><td><span className="state-tag">{r.status}</span></td><td>{r._count?.sources ?? r.resultCount}</td></tr>)}{researchRuns.length===0&&<tr><td colSpan={5} className="empty-row">No research runs yet. Configure Tavily and run your first query.</td></tr>}</tbody></table></div>
+        </div>}
+        {section === "competitors" && <div className="console-content">
+          <form className="console-inline-form" onSubmit={e=>submit(e,"/competitors",{name:competitorName,website:competitorWebsite || undefined,platform:competitorPlatform,handle:competitorHandle || undefined},"Competitor added to your watchlist.")}>
+            <h2>Add a competitor to monitor</h2><div className="form-row">
+              <label>Brand / company<input required minLength={2} value={competitorName} onChange={e=>setCompetitorName(e.target.value)} placeholder="Competitor name" /></label>
+              <label>Website<input type="url" value={competitorWebsite} onChange={e=>setCompetitorWebsite(e.target.value)} placeholder="https://…" /></label>
+              <label>Social platform<select value={competitorPlatform} onChange={e=>setCompetitorPlatform(e.target.value)}>{["Instagram","TikTok","YouTube","LinkedIn","X","Reddit","Facebook"].map(x=><option key={x}>{x}</option>)}</select></label>
+              <label>Handle<input value={competitorHandle} onChange={e=>setCompetitorHandle(e.target.value)} placeholder="@brand" /></label>
+              <button className="primary-button" disabled={busy}>Add competitor</button>
+            </div><p className="console-muted">Watchlist registration is active. Automated monitoring and change alerts will be delivered in the next P1 increment using permitted public sources and official APIs.</p>
+          </form>
+          <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td></tr>)}{competitors.length===0&&<tr><td colSpan={4} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
         </div>}
         {section === "accounts" && <div className="console-content">
           <form className="console-inline-form" onSubmit={e=>submit(e,"/accounts",{platform,displayName,profileUrl:profileUrl || undefined},"Social account added to inventory.")}>
