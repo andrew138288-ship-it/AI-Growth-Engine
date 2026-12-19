@@ -1,6 +1,6 @@
 "use client";
 
-import { Cockpit } from "./cockpit";
+import { Cockpit } from "./growth-flow";
 import { Schedule } from "./schedule";
 import { Media } from "./media";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -37,14 +37,14 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
 
 const sections: { id: Section; label: string }[] = [
   { id: "overview", label: "驾驶舱" },
-  { id: "research", label: "Market research" },
-  { id: "competitors", label: "Competitors" },
-  { id: "content", label: "AI content" },
-  { id: "accounts", label: "Social accounts" },
-  { id: "integrations", label: "API integrations" },
-  { id: "tasks", label: "Task center" },
-  { id: "team", label: "Team & roles" },
-  { id: "audit", label: "Audit log" },
+  { id: "research", label: "市场情报" },
+  { id: "competitors", label: "竞品监控" },
+  { id: "content", label: "AI 内容工厂" },
+  { id: "accounts", label: "平台账号" },
+  { id: "integrations", label: "API 管理" },
+  { id: "tasks", label: "任务中心" },
+  { id: "team", label: "团队权限" },
+  { id: "audit", label: "审计日志" },
 ];
 
 type LabData={skills:{id:string;label:string}[];sources:{path:string;label:string;param:string}[]};
@@ -135,6 +135,10 @@ export default function ConsolePage() {
     if (!session) return;
     setError("");
     try {
+      if(section==="overview"){
+        const [a,r,d,p]=await Promise.all([request<Account[]>("/accounts",session.token),request<ResearchRun[]>("/research/runs",session.token),request<ContentDraft[]>("/content",session.token),request<typeof posts>("/publications",session.token)]);
+        setAccounts(a);setResearchRuns(r);setContentDrafts(d);setPosts(p);
+      }
       if (section === "accounts") setAccounts(await request<Account[]>("/accounts", session.token));
       if (section === "integrations") setIntegrations(await request<Integration[]>("/integrations", session.token));
       if (section === "tasks") setTasks(await request<Task[]>("/tasks", session.token));
@@ -371,23 +375,20 @@ export default function ConsolePage() {
         <div className="console-kicker">WORKSPACE</div>
         <div className="workspace-chip"><span className="live-dot" />{session.workspace.name}</div>
         <nav>{sections.map(item => <button key={item.id} className={section === item.id ? "console-nav active" : "console-nav"} onClick={() => setSection(item.id)}>{item.label}</button>)}</nav>
-        <div className="console-user"><strong>{session.user.name}</strong><span>{session.workspace.role}</span><button onClick={() => setSession(null)}>Sign out</button></div>
+        <div className="console-user"><strong>{session.user.name}</strong><span>{session.workspace.role}</span><button onClick={() => window.location.reload()}>退出登录</button></div>
       </aside>
       <section className="console-main">
         <header className="console-header">
           <div><div className="console-kicker">OPERATIONS / {section.toUpperCase()}</div><h1>{sections.find(x => x.id === section)?.label}</h1></div>
-          <span className="phase-pill">P0 FOUNDATION</span>
+          <span className="phase-pill">{session.workspace.name}</span>
         </header>
         {notice && <div className="console-alert success">{notice}</div>}
         {error && <div className="console-alert error">{error}</div>}
         {section === "overview" && <div className="console-overview">
-          <Cockpit research={channel=>{
-            if(channel)setResearchQuery(channel+" 市场需求、热门话题与用户痛点");
-            setSection("research");
-          }} topics={()=>setSection("content")}/>
-          <div className="console-grid">
-            {[["Social accounts","Register the channels your team operates.","accounts"],["API integrations","Securely store provider credentials.","integrations"],["Task center","Queue research and content work.","tasks"],["Team & roles","Manage workspace access.","team"]].map(([title,desc,id])=><button key={id} className="console-tile" onClick={()=>setSection(id as Section)}><span>OPEN MODULE ↗</span><h3>{title}</h3><p>{desc}</p></button>)}
-          </div>
+          <Cockpit accounts={accounts} runs={researchRuns} drafts={contentDrafts} posts={posts}
+            refresh={()=>void loadSection()} manage={name=>{setPlatform(name.toUpperCase());setSection("accounts")}}
+            research={channel=>{setResearchQuery(channel?channel+" 市场需求、热门话题与用户痛点":"");setSection("research")}}
+            topics={(channel,topic)=>{if(channel)setContentPlatform(channel.toUpperCase());if(topic)setContentTopic(topic.slice(0,240));setSection("content")}}/>
         </div>}
         {section === "research" && <div className="console-content"><ResearchLab token={session.token} useTopic={text=>{setContentContext(text.slice(0,1500));setSection("content")}}/>
           <form className="console-inline-form" onSubmit={runResearch}>
