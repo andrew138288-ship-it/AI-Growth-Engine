@@ -1,5 +1,6 @@
 "use client";
 
+import { Cockpit } from "./cockpit";
 import { Schedule } from "./schedule";
 import { Media } from "./media";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
@@ -35,7 +36,7 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
 }
 
 const sections: { id: Section; label: string }[] = [
-  { id: "overview", label: "Overview" },
+  { id: "overview", label: "驾驶舱" },
   { id: "research", label: "Market research" },
   { id: "competitors", label: "Competitors" },
   { id: "content", label: "AI content" },
@@ -344,7 +345,10 @@ export default function ConsolePage() {
         {notice && <div className="console-alert success">{notice}</div>}
         {error && <div className="console-alert error">{error}</div>}
         {section === "overview" && <div className="console-overview">
-          <div className="console-welcome"><div className="console-kicker">COMMAND CENTER</div><h2>Build growth with<br />evidence, not guesswork.</h2><p>Manage your workspace foundation before activating market intelligence, AI content production and social publishing.</p></div>
+          <Cockpit research={channel=>{
+            if(channel)setResearchQuery(channel+" 市场需求、热门话题与用户痛点");
+            setSection("research");
+          }} topics={()=>setSection("content")}/>
           <div className="console-grid">
             {[["Social accounts","Register the channels your team operates.","accounts"],["API integrations","Securely store provider credentials.","integrations"],["Task center","Queue research and content work.","tasks"],["Team & roles","Manage workspace access.","team"]].map(([title,desc,id])=><button key={id} className="console-tile" onClick={()=>setSection(id as Section)}><span>OPEN MODULE ↗</span><h3>{title}</h3><p>{desc}</p></button>)}
           </div>
