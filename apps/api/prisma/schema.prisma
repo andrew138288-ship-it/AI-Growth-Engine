@@ -52,6 +52,19 @@ enum TaskType {
   CUSTOM
 }
 
+enum ResearchCategory {
+  MARKET
+  COMPETITOR
+  TREND
+  CUSTOMER
+}
+
+enum ResearchStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
 model User {
   id           String       @id @default(cuid())
   email        String       @unique
@@ -158,4 +171,53 @@ model AuditLog {
   actor       User?     @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, createdAt])
+}
+
+model ResearchRun {
+  id          String           @id @default(cuid())
+  workspaceId String
+  category    ResearchCategory
+  status      ResearchStatus   @default(RUNNING)
+  query       String
+  country     String?
+  industry    String?
+  answer      String?
+  resultCount Int              @default(0)
+  error       String?
+  createdAt   DateTime         @default(now())
+  completedAt DateTime?
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sources     ResearchSource[]
+
+  @@index([workspaceId, category, createdAt])
+}
+
+model ResearchSource {
+  id             String      @id @default(cuid())
+  researchRunId  String
+  title          String
+  url            String
+  snippet        String
+  score          Float?
+  publishedAt    DateTime?
+  createdAt      DateTime    @default(now())
+  researchRun    ResearchRun @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
+
+  @@unique([researchRunId, url])
+}
+
+model CompetitorWatch {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  website     String?
+  platform    String?
+  handle      String?
+  notes       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, isActive, name])
 }
