@@ -219,6 +219,17 @@ export async function buildApp(): Promise<FastifyInstance> {
     return updated;
   });
 
+  app.delete("/accounts/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const { id } = request.params as { id: string };
+    const existing = await prisma.socialAccount.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!existing) return reply.code(404).send({ error: "account_not_found" });
+    await prisma.socialAccount.delete({ where: { id } });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "account.deleted", resource: "social_account", resourceId: id } });
+    return reply.code(204).send();
+  });
+
   app.get("/integrations", { preHandler: requireAuth }, async (request) => {
     const auth = request.user as AuthUser;
     return prisma.apiIntegration.findMany({
@@ -258,6 +269,20 @@ export async function buildApp(): Promise<FastifyInstance> {
     await prisma.apiIntegration.delete({ where: { id } });
     await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "integration.deleted", resource: "api_integration", resourceId: id } });
     return reply.code(204).send();
+  });
+
+  app.get("/audit-logs", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(request.query);
+    return prisma.auditLog.findMany({
+      where: { workspaceId: auth.workspaceId },
+      select: {
+        id: true, action: true, resource: true, resourceId: true, details: true, createdAt: true,
+        actor: { select: { id: true, name: true, email: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: query.limit,
+    });
   });
 
   app.get("/tasks", { preHandler: requireAuth }, async (request) => {
