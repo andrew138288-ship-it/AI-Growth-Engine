@@ -5,7 +5,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
-import { encryptSecret } from "./security.js";
+import { decryptSecret, encryptSecret } from "./security.js";
 
 const registerSchema = z.object({
   email: z.string().email().max(254),
@@ -268,6 +268,157 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (!existing) return reply.code(404).send({ error: "integration_not_found" });
     await prisma.apiIntegration.delete({ where: { id } });
     await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "integration.deleted", resource: "api_integration", resourceId: id } });
+    return reply.code(204).send();
+  });
+
+  app.post("/research/search", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const parsed = z.object({
+      category: z.enum(["MARKET", "COMPETITOR", "TREND", "CUSTOMER"]),
+      query: z.string().trim().min(3).max(500),
+      country: z.string().trim().max(80).optional(),
+      industry: z.string().trim().max(120).optional(),
+      timeRange: z.enum(["day", "week", "month", "year"]).optional(),
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+
+    const run = await prisma.researchRun.create({
+      data: {
+        workspaceId: auth.workspaceId,
+        category: parsed.data.category,
+        query: parsed.data.query,
+        country: parsed.data.country,
+        industry: parsed.data.industry,
+        status: "RUNNING",
+      },
+    });
+    try {
+      const integration = await prisma.apiIntegration.findFirst({
+        where: { workspaceId: auth.workspaceId, provider: "tavily", status: { not: "DISABLED" }, secretCiphertext: { not: null }, secretIv: { not: null }, secretTag: { not: null } },
+        orderBy: { createdAt: "desc" },
+      });
+      if (!integration?.secretCiphertext || !integration.secretIv || !integration.secretTag) {
+        await prisma.researchRun.update({ where: { id: run.id }, data: { status: "FAILED", error: "tavily_api_key_not_configured", completedAt: new Date() } });
+        return reply.code(424).send({ error: "tavily_api_key_not_configured", researchRunId: run.id });
+      }
+      const apiKey = decryptSecret({
+        secretCiphertext: integration.secretCiphertext,
+        secretIv: integration.secretIv,
+        secretTag: integration.secretTag,
+      });
+      const scopedQuery = [parsed.data.query, parsed.data.industry, parsed.data.country].filter(Boolean).join(" ");
+      const tavilyResponse = await fetch("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: scopedQuery,
+          topic: "general",
+          search_depth: "basic",
+          max_results: 8,
+          include_answer: true,
+          include_raw_content: false,
+          safe_search: true,
+          ...(parsed.data.country ? { country: parsed.data.country } : {}),
+          ...(parsed.data.timeRange ? { time_range: parsed.data.timeRange } : {}),
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!tavilyResponse.ok) {
+        const providerStatus = tavilyResponse.status;
+        await prisma.researchRun.update({
+          where: { id: run.id },
+          data: { status: "FAILED", error: `tavily_http_${providerStatus}`, completedAt: new Date() },
+        });
+        return reply.code(providerStatus === 429 ? 429 : 502).send({ error: "research_provider_error", providerStatus, researchRunId: run.id });
+      }
+      const data = await tavilyResponse.json() as {
+        answer?: string;
+        results?: Array<{ title?: string; url?: string; content?: string; score?: number; published_date?: string }>;
+      };
+      const sources = (data.results ?? []).filter(item => item.url).slice(0, 8);
+      await prisma.researchRun.update({
+        where: { id: run.id },
+        data: {
+          status: "SUCCEEDED",
+          answer: data.answer ?? null,
+          resultCount: sources.length,
+          completedAt: new Date(),
+          sources: {
+            create: sources.map(item => ({
+              title: item.title?.slice(0, 500) || item.url!,
+              url: item.url!,
+              snippet: item.content?.slice(0, 4000) || "",
+              score: typeof item.score === "number" ? item.score : undefined,
+              publishedAt: item.published_date && !Number.isNaN(Date.parse(item.published_date)) ? new Date(item.published_date) : undefined,
+            })),
+          },
+        },
+      });
+      await prisma.auditLog.create({
+        data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "research.completed", resource: "research_run", resourceId: run.id, details: { category: parsed.data.category, resultCount: sources.length } },
+      });
+      return reply.code(201).send(await prisma.researchRun.findUnique({ where: { id: run.id }, include: { sources: true } }));
+    } catch (error) {
+      await prisma.researchRun.update({
+        where: { id: run.id },
+        data: { status: "FAILED", error: error instanceof Error ? error.message.slice(0, 500) : "research_failed", completedAt: new Date() },
+      });
+      return reply.code(502).send({ error: "research_execution_failed", researchRunId: run.id });
+    }
+  });
+
+  app.get("/research/runs", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    const query = z.object({
+      category: z.enum(["MARKET", "COMPETITOR", "TREND", "CUSTOMER"]).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(30),
+    }).parse(request.query);
+    return prisma.researchRun.findMany({
+      where: { workspaceId: auth.workspaceId, ...(query.category ? { category: query.category } : {}) },
+      include: { _count: { select: { sources: true } } },
+      orderBy: { createdAt: "desc" },
+      take: query.limit,
+    });
+  });
+
+  app.get("/research/runs/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    const { id } = request.params as { id: string };
+    const run = await prisma.researchRun.findFirst({ where: { id, workspaceId: auth.workspaceId }, include: { sources: true } });
+    if (!run) return reply.code(404).send({ error: "research_run_not_found" });
+    return run;
+  });
+
+  app.get("/competitors", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    return prisma.competitorWatch.findMany({ where: { workspaceId: auth.workspaceId }, orderBy: { createdAt: "desc" } });
+  });
+
+  app.post("/competitors", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const parsed = z.object({
+      name: z.string().trim().min(2).max(120),
+      website: z.string().url().max(500).optional(),
+      platform: z.string().trim().max(40).optional(),
+      handle: z.string().trim().max(120).optional(),
+      notes: z.string().trim().max(1000).optional(),
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const competitor = await prisma.competitorWatch.create({ data: { ...parsed.data, workspaceId: auth.workspaceId } });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "competitor.created", resource: "competitor_watch", resourceId: competitor.id } });
+    return reply.code(201).send(competitor);
+  });
+
+  app.delete("/competitors/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const { id } = request.params as { id: string };
+    const competitor = await prisma.competitorWatch.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!competitor) return reply.code(404).send({ error: "competitor_not_found" });
+    await prisma.competitorWatch.delete({ where: { id } });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "competitor.deleted", resource: "competitor_watch", resourceId: id } });
     return reply.code(204).send();
   });
 
