@@ -197,7 +197,7 @@ jobs:
               assert.equal(item.settings.__type,item.integration.id.toLowerCase());
               if(item.integration.id==="PINTEREST")assert.equal(item.settings.board,"12345");
               if(item.integration.id==="DISCORD")assert.equal(item.settings.channel,"12345");
-              if(item.integration.id==="INSTAGRAM")assert.equal(item.image[0].id,"photo");
+              if(["INSTAGRAM","PINTEREST"].includes(item.integration.id))assert.equal(item.value[0].image[0].id,"photo");
               sent.push(item.integration.id);return Response.json([{postId:"job-"+item.integration.id}]);
             };
             await check("POST","/integrations",201,a.token,{provider:"postiz",label:"Bridge",secret:"test-postiz"});
