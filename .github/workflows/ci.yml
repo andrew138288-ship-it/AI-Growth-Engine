@@ -31,7 +31,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
       - run: pnpm --filter @growth/api db:push
-      - name: Check workspace isolation, task lifecycle and access revocation
+      - name: Check isolation, research, topics, simulated Reddit OAuth and publication lifecycle
         working-directory: apps/api
         run: |
           node --import tsx --input-type=module <<'JS'
@@ -92,6 +92,41 @@ jobs:
             assert.equal(await prisma.researchRun.count({where:whereWatch}),1);
             assert.equal(queries.length,6);
             assert.equal((await check("PATCH",path,200,a.token,{daily:false})).nextCheckAt,null);
+            assert.ok((await check("GET","/topics",200,a.token)).length);
+            assert.deepEqual(await check("GET","/topics",200,b.token),[]);
+            process.env.REDDIT_CLIENT_ID="fixture";
+            process.env.REDDIT_CLIENT_SECRET="fixture";
+            process.env.REDDIT_USER_AGENT="test-suite";
+            let submissions=0;
+            globalThis.fetch=async url=>{
+              if(url==="https://www.reddit.com/api/v1/access_token")return Response.json({refresh_token:"fixture-refresh",access_token:"fixture-token"});
+              if(url==="https://oauth.reddit.com/api/v1/me")return Response.json({id:"fixture-id",name:"test"});
+              assert.equal(url,"https://oauth.reddit.com/api/submit");
+              submissions++;
+              return Response.json({json:{errors:[],data:{name:"t3_fixture"}}});
+            };
+            const start=await check("POST","/reddit/start",200,a.token,{});
+            const callback={state:new URL(start.url).searchParams.get("state"),code:"fixture"};
+            await check("POST","/reddit/finish",403,b.token,callback);
+            const account=await check("POST","/reddit/finish",200,a.token,callback);
+            await check("POST","/reddit/finish",403,a.token,callback);
+            const draft=await prisma.contentDraft.create({data:{workspaceId:a.workspace.id,platform:"REDDIT",title:"Example",body:"Draft body",language:"en",topic:"Example",goal:"test",audience:"test",tone:"test",aiModel:"fixture"}});
+            const post={accountId:account.id,draftId:draft.id,community:"example",due:new Date(Date.now()+3600000).toISOString(),confirm:true};
+            await check("POST","/publications",409,a.token,post);
+            await prisma.contentDraft.update({where:{id:draft.id},data:{status:"APPROVED"}});
+            await check("POST","/publications",201,a.token,post);
+            await check("POST","/publications",409,a.token,post);
+            await check("POST","/publications",201,a.token,{...post,community:"cancelme"});
+            const history=await check("GET","/publications",200,a.token);
+            const cancelled=history.find(x=>x.community==="cancelme");
+            await check("POST","/publications/"+cancelled.id+"/cancel",200,a.token,{});
+            assert.deepEqual(await check("GET","/publications",200,b.token),[]);
+            await prisma.publication.updateMany({where:{workspaceId:a.workspace.id},data:{due:new Date(0)}});
+            const {dispatch}=await import("./src/social.ts");
+            await Promise.all([dispatch(),dispatch()]);
+            assert.equal(submissions,1);
+            const records=await check("GET","/publications",200,a.token);
+            assert.deepEqual(records.map(x=>x.status).sort(),["CANCELLED","SUBMITTED"]);
             const payload = { type: "CUSTOM", title: "Isolation test" };
             const task = await check("POST", "/tasks", 201, a.token, payload);
             const cancel = "/tasks/" + task.id + "/cancel";
