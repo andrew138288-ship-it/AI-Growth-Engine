@@ -4,7 +4,7 @@ import type {Publication} from "@prisma/client";
 import {prisma} from "./db.js";
 import {encryptSecret,decryptSecret} from "./security.js";
 
-const providers=z.enum(["FACEBOOK","TIKTOK","YOUTUBE"]);
+const providers=z.enum(["FACEBOOK","TIKTOK","YOUTUBE","TWITCH"]);
 type Provider=z.infer<typeof providers>;
 const redirect=()=> (process.env.WEB_ORIGIN || "http://localhost:3000")+"/reddit-return";
 const graph=()=> "https://graph.facebook.com/"+process.env.FACEBOOK_GRAPH_VERSION;
@@ -16,6 +16,7 @@ function config(p:Provider){
   return {
     FACEBOOK:{authorize:"https://www.facebook.com/"+process.env.FACEBOOK_GRAPH_VERSION+"/dialog/oauth",token:graph()+"/oauth/access_token",scope:"pages_show_list,pages_read_engagement,pages_manage_posts"},
     TIKTOK:{authorize:"https://www.tiktok.com/v2/auth/authorize/",token:"https://open.tiktokapis.com/v2/oauth/token/",scope:"user.info.basic,video.publish"},
+    TWITCH:{authorize:"https://id.twitch.tv/oauth2/authorize",token:"https://id.twitch.tv/oauth2/token",scope:"user:write:chat"},
     YOUTUBE:{authorize:"https://accounts.google.com/o/oauth2/v2/auth",token:"https://oauth2.googleapis.com/token",scope:google+"upload "+google+"readonly"}
   }[p];
 }
@@ -86,6 +87,9 @@ export function channels(app:FastifyInstance,guard:(r:FastifyRequest)=>Promise<v
         const pages=await json(graph()+"/me/accounts?fields=id,name,access_token,tasks&limit=100",{headers});
         for(const page of pages.data)if(page.access_token&&page.tasks?.includes("CREATE_CONTENT"))
           entries.push({id:page.id,name:page.name,secret:page.access_token});
+      }else if(provider==="TWITCH"){
+        const me=(await json("https://api.twitch.tv/helix/users",{headers:{...headers,"Client-Id":process.env.TWITCH_CLIENT_ID!}})).data[0];
+        entries.push({id:me.id,name:me.display_name,secret:token.refresh_token});
       }else if(provider==="YOUTUBE"){
         const channel=(await json("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true",{headers})).items[0];
         entries.push({id:channel.id,name:channel.snippet.title,secret:token.refresh_token});
@@ -120,6 +124,7 @@ const media=z.string().url().refine(value=>{
   return u.protocol==="https:"&&u.origin===process.env.PUBLISH_MEDIA_ORIGIN&&!u.username&&!u.password&&!u.search&&!u.hash&&/\.mp4$/i.test(u.pathname);
 });
 const settings=z.discriminatedUnion("platform",[
+  z.object({platform:z.literal("TWITCH")}),
   z.object({platform:z.literal("FACEBOOK")}),
   z.object({platform:z.literal("YOUTUBE"),url:media,privacy:z.enum(["private","unlisted","public"]),kids:z.boolean()}),
   z.object({platform:z.literal("TIKTOK"),url:media,privacy:z.string().min(1),duration:z.number().positive(),consent:z.literal(true),brand:z.boolean(),paid:z.boolean(),ai:z.boolean()})
@@ -127,6 +132,7 @@ const settings=z.discriminatedUnion("platform",[
 export function validateSettings(platform:string,raw:unknown,title:string,body:string){
   const parsed=settings.safeParse(raw);
   if(!parsed.success||parsed.data.platform!==platform)return null;
+  if(platform==="TWITCH"&&(body.length>500||body.trimStart().startsWith("/")))return null;
   if(platform==="YOUTUBE"&&(title.length>100||Buffer.byteLength(body)>5000||/[<>]/.test(title+body)))return null;
   if(parsed.data.platform==="TIKTOK"&&(body.length>2200||(parsed.data.paid&&parsed.data.privacy==="SELF_ONLY")))return null;
   return parsed.data;
@@ -136,6 +142,13 @@ export async function publish(job:Publication,externalId:string,begin:()=>void){
   if(!data||!externalId)throw Error();
   const token=await access(data.platform,job.accountId,job.workspaceId);
   const headers=bearer(token);
+  if(data.platform==="TWITCH"){
+    begin();
+    const reply=await json("https://api.twitch.tv/helix/chat/messages",{method:"POST",
+      headers:{...headers,"Client-Id":process.env.TWITCH_CLIENT_ID!,"Content-Type":"application/json"},
+      body:JSON.stringify({broadcaster_id:externalId,sender_id:externalId,message:job.body})});
+    return reply.data[0]?.is_sent?reply.data[0].message_id:null;
+  }
   if(data.platform==="FACEBOOK"){
     begin();
     const post=await json(graph()+"/"+encodeURIComponent(externalId)+"/feed",{method:"POST",headers,body:new URLSearchParams({message:job.title+"\n\n"+job.body})});
