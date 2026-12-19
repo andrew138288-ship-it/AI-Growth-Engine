@@ -6,20 +6,22 @@
 - [x] Web control-panel shell and API health/readiness endpoints.
 - [x] Workspace, user, membership/RBAC, social account, API integration, task and audit-log data models.
 - [x] Email/password registration and login with workspace-owner bootstrap.
-- [x] Authenticated workspace, social-account, integration and task APIs.
+- [x] Authenticated workspace, member, social-account, integration, task and audit APIs.
 - [x] AES-256-GCM encryption for provider secrets; secret values are never returned by list APIs.
+- [x] Web login and functional account/API/task management screens, plus team and audit views.
 - [ ] Add persistent background queue execution and retry/dead-letter policy.
 - [ ] Add refresh-token/session revocation and password reset.
-- [x] Add web login and functional account/API/task management screens, plus team and audit views.
 - [ ] Add UI role editing and member invitations.
-- [ ] Verify install, migration, build and startup in a clean Windows environment.
+- [ ] Verify database migrations and clean Windows startup; CI build/typecheck/test are passing on the current P0 console baseline.
 
 ## P1 — Intelligence
-- [ ] Source registry with provenance, retrieval time and terms notes.
-- [ ] Market brief workflow by country, vertical and product category.
-- [ ] Competitor watchlists and public content snapshots.
-- [ ] Audience pain-point clustering from permitted public data.
-- [ ] Evidence-backed opportunity scoring with uncertainty labels.
+- [x] Source-backed search workflow with saved evidence, provenance, relevance score and retrieval time.
+- [x] Market research query workflow with country and industry scoping.
+- [x] Competitor watchlist CRUD.
+- [x] Research categories for market, competitor, trend and customer discovery.
+- [ ] Automated competitor monitoring, scheduled refresh and change alerts.
+- [ ] Audience pain-point clustering from permitted public social data.
+- [ ] Evidence-backed opportunity scoring with uncertainty labels and market sizing.
 
 ## P2 — Content factory
 - [ ] Brand voice and product knowledge profiles.
