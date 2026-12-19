@@ -1,0 +1,262 @@
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import cors from "@fastify/cors";
+import jwt from "@fastify/jwt";
+import bcrypt from "bcryptjs";
+import { z } from "zod";
+import { prisma } from "./db.js";
+import { encryptSecret } from "./security.js";
+
+const registerSchema = z.object({
+  email: z.string().email().max(254),
+  name: z.string().trim().min(2).max(80),
+  password: z.string().min(12).max(128),
+  workspaceName: z.string().trim().min(2).max(80),
+});
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1).max(128),
+});
+const platformSchema = z.enum([
+  "INSTAGRAM", "FACEBOOK", "TIKTOK", "YOUTUBE", "LINKEDIN", "X", "REDDIT", "PINTEREST", "THREADS",
+]);
+const taskSchema = z.object({
+  type: z.enum(["RESEARCH", "CONTENT_GENERATION", "MEDIA_RENDER", "PUBLISH", "ANALYTICS_SYNC", "CUSTOM"]),
+  title: z.string().trim().min(2).max(160),
+  payload: z.record(z.string(), z.unknown()).default({}),
+  scheduledAt: z.string().datetime().optional(),
+});
+
+type AuthUser = { sub: string; workspaceId: string; role: "OWNER" | "ADMIN" | "OPERATOR" | "VIEWER" };
+
+function slugify(value: string) {
+  return value.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+}
+
+async function requireAuth(request: FastifyRequest) {
+  await request.jwtVerify();
+  return request.user as AuthUser;
+}
+
+function canWrite(role: AuthUser["role"]) {
+  return role === "OWNER" || role === "ADMIN" || role === "OPERATOR";
+}
+
+export async function buildApp(): Promise<FastifyInstance> {
+  if (process.env.NODE_ENV === "production" && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
+    throw new Error("JWT_SECRET must be configured with at least 32 characters in production");
+  }
+  const app = Fastify({ logger: process.env.NODE_ENV !== "test" });
+  await app.register(cors, {
+    origin: process.env.NODE_ENV === "production"
+      ? (process.env.WEB_ORIGIN ? [process.env.WEB_ORIGIN] : false)
+      : true,
+  });
+  await app.register(jwt, {
+    secret: process.env.JWT_SECRET ?? "local-development-only-change-this-secret-32chars",
+    sign: { expiresIn: "8h" },
+  });
+
+  app.get("/health", async () => ({
+    status: "ok",
+    service: "ai-growth-engine-api",
+    timestamp: new Date().toISOString(),
+  }));
+
+  app.get("/ready", async (_request, reply) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      return { status: "ready", dependencies: { database: "connected" } };
+    } catch {
+      return reply.code(503).send({ status: "not_ready", dependencies: { database: "unavailable" } });
+    }
+  });
+
+  app.post("/auth/register", async (request, reply) => {
+    const parsed = registerSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const input = parsed.data;
+    const email = input.email.toLowerCase();
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) return reply.code(409).send({ error: "email_already_registered" });
+    const passwordHash = await bcrypt.hash(input.password, 12);
+    const workspaceSlug = `${slugify(input.workspaceName) || "workspace"}-${Date.now().toString(36)}`;
+    const user = await prisma.user.create({
+      data: {
+        email,
+        name: input.name,
+        passwordHash,
+        memberships: {
+          create: {
+            role: "OWNER",
+            workspace: { create: { name: input.workspaceName, slug: workspaceSlug } },
+          },
+        },
+      },
+      include: { memberships: { include: { workspace: true } } },
+    });
+    const membership = user.memberships[0]!;
+    const token = app.jwt.sign({ sub: user.id, workspaceId: membership.workspaceId, role: membership.role });
+    return reply.code(201).send({
+      token,
+      user: { id: user.id, email: user.email, name: user.name },
+      workspace: { id: membership.workspace.id, name: membership.workspace.name, role: membership.role },
+    });
+  });
+
+  app.post("/auth/login", async (request, reply) => {
+    const parsed = loginSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const user = await prisma.user.findUnique({
+      where: { email: parsed.data.email.toLowerCase() },
+      include: { memberships: { include: { workspace: true }, orderBy: { createdAt: "asc" } } },
+    });
+    if (!user || !user.isActive || !(await bcrypt.compare(parsed.data.password, user.passwordHash))) {
+      return reply.code(401).send({ error: "invalid_credentials" });
+    }
+    const membership = user.memberships[0];
+    if (!membership) return reply.code(403).send({ error: "workspace_membership_required" });
+    const token = app.jwt.sign({ sub: user.id, workspaceId: membership.workspaceId, role: membership.role });
+    return {
+      token,
+      user: { id: user.id, email: user.email, name: user.name },
+      workspace: { id: membership.workspace.id, name: membership.workspace.name, role: membership.role },
+    };
+  });
+
+  app.get("/auth/me", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    const user = await prisma.user.findUnique({ where: { id: auth.sub }, select: { id: true, email: true, name: true, isActive: true } });
+    if (!user?.isActive) return reply.code(401).send({ error: "account_disabled" });
+    return { user, workspaceId: auth.workspaceId, role: auth.role };
+  });
+
+  app.get("/workspace", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    return prisma.workspace.findUnique({
+      where: { id: auth.workspaceId },
+      select: { id: true, name: true, slug: true, createdAt: true, _count: { select: { memberships: true, accounts: true, integrations: true, tasks: true } } },
+    });
+  });
+
+  app.get("/accounts", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    return prisma.socialAccount.findMany({ where: { workspaceId: auth.workspaceId }, orderBy: { createdAt: "desc" } });
+  });
+
+  app.post("/accounts", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const schema = z.object({
+      platform: platformSchema,
+      displayName: z.string().trim().min(2).max(100),
+      platformAccountId: z.string().max(180).optional(),
+      profileUrl: z.string().url().max(500).optional(),
+    });
+    const parsed = schema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const account = await prisma.socialAccount.create({ data: { ...parsed.data, workspaceId: auth.workspaceId } });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "account.created", resource: "social_account", resourceId: account.id } });
+    return reply.code(201).send(account);
+  });
+
+  app.patch("/accounts/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const { id } = request.params as { id: string };
+    const parsed = z.object({
+      displayName: z.string().trim().min(2).max(100).optional(),
+      profileUrl: z.string().url().max(500).nullable().optional(),
+      status: z.enum(["NOT_CONNECTED", "PENDING", "CONNECTED", "EXPIRED", "ERROR", "DISABLED"]).optional(),
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const existing = await prisma.socialAccount.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!existing) return reply.code(404).send({ error: "account_not_found" });
+    const updated = await prisma.socialAccount.update({ where: { id }, data: parsed.data });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "account.updated", resource: "social_account", resourceId: id } });
+    return updated;
+  });
+
+  app.get("/integrations", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    return prisma.apiIntegration.findMany({
+      where: { workspaceId: auth.workspaceId },
+      select: { id: true, provider: true, label: true, status: true, metadata: true, lastVerifiedAt: true, createdAt: true, updatedAt: true },
+      orderBy: { provider: "asc" },
+    });
+  });
+
+  app.post("/integrations", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const parsed = z.object({
+      provider: z.string().trim().min(2).max(60).regex(/^[a-zA-Z0-9._-]+$/),
+      label: z.string().trim().min(2).max(80),
+      secret: z.string().min(8).max(4096),
+      metadata: z.record(z.string(), z.unknown()).default({}),
+    }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    let encrypted;
+    try { encrypted = encryptSecret(parsed.data.secret); }
+    catch { return reply.code(503).send({ error: "credential_encryption_not_configured" }); }
+    const integration = await prisma.apiIntegration.create({
+      data: { workspaceId: auth.workspaceId, provider: parsed.data.provider, label: parsed.data.label, metadata: parsed.data.metadata, status: "PENDING", ...encrypted },
+      select: { id: true, provider: true, label: true, status: true, metadata: true, createdAt: true },
+    });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "integration.created", resource: "api_integration", resourceId: integration.id } });
+    return reply.code(201).send(integration);
+  });
+
+  app.delete("/integrations/:id", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const { id } = request.params as { id: string };
+    const existing = await prisma.apiIntegration.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!existing) return reply.code(404).send({ error: "integration_not_found" });
+    await prisma.apiIntegration.delete({ where: { id } });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "integration.deleted", resource: "api_integration", resourceId: id } });
+    return reply.code(204).send();
+  });
+
+  app.get("/tasks", { preHandler: requireAuth }, async (request) => {
+    const auth = request.user as AuthUser;
+    const query = z.object({
+      status: z.enum(["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]).optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(30),
+    }).parse(request.query);
+    return prisma.task.findMany({
+      where: { workspaceId: auth.workspaceId, ...(query.status ? { status: query.status } : {}) },
+      orderBy: { createdAt: "desc" },
+      take: query.limit,
+    });
+  });
+
+  app.post("/tasks", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const parsed = taskSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "validation_error", details: parsed.error.flatten() });
+    const task = await prisma.task.create({
+      data: {
+        workspaceId: auth.workspaceId,
+        type: parsed.data.type,
+        title: parsed.data.title,
+        payload: parsed.data.payload,
+        scheduledAt: parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
+      },
+    });
+    await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "task.queued", resource: "task", resourceId: task.id } });
+    return reply.code(201).send(task);
+  });
+
+  app.post("/tasks/:id/cancel", { preHandler: requireAuth }, async (request, reply) => {
+    const auth = request.user as AuthUser;
+    if (!canWrite(auth.role)) return reply.code(403).send({ error: "insufficient_role" });
+    const { id } = request.params as { id: string };
+    const task = await prisma.task.findFirst({ where: { id, workspaceId: auth.workspaceId } });
+    if (!task) return reply.code(404).send({ error: "task_not_found" });
+    if (task.status !== "QUEUED") return reply.code(409).send({ error: "only_queued_tasks_can_be_cancelled" });
+    return prisma.task.update({ where: { id }, data: { status: "CANCELLED", finishedAt: new Date() } });
+  });
+
+  return app;
+}
