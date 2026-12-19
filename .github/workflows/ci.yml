@@ -38,7 +38,16 @@ jobs:
           import assert from "node:assert/strict";
           import { buildApp } from "./src/app.ts";
           import { prisma } from "./src/db.ts";
+          process.env.CREDENTIALS_ENCRYPTION_KEY = (await import("node:crypto")).randomBytes(32).toString("hex");
+          const interval = globalThis.setInterval;
+          let tick;
+          globalThis.setInterval = (fn, ms, ...args) => {
+            if (ms !== 60000) return interval(fn, ms, ...args);
+            tick = fn;
+            return interval(fn, 3600000);
+          };
           const app = await buildApp();
+          globalThis.setInterval = interval;
           async function check(method, url, status, token, payload) {
             const response = await app.inject({ method, url, payload,
               headers: token ? { authorization: "Bearer " + token } : {} });
@@ -51,6 +60,38 @@ jobs:
             });
             const a = await register("alpha");
             const b = await register("beta");
+            const search = category => ({category,query:"coffee",country:"Brazil",timeRange:"week"});
+            await check("POST","/research/search",424,a.token,search("MARKET"));
+            await check("POST","/integrations",201,a.token,{provider:"tavily",label:"Fixture",secret:"fixture-only"});
+            const queries = [];
+            globalThis.fetch = async (url, options) => {
+              assert.equal(url,"https://api.tavily.com/search");
+              queries.push(JSON.parse(options.body));
+              const url1 = "https://example.org/"+queries.length;
+              return Response.json({results:[{url:url1},{url:url1},{url:"javascript:void(0)"}]});
+            };
+            for (const category of ["MARKET","TREND","CUSTOMER","COMPETITOR","MARKET"]) {
+              const run = await check("POST","/research/search",201,a.token,search(category));
+              assert.equal(run.sources.length,1);
+              const path = "/research/runs/"+run.id;
+              await check("GET",path,404,b.token);
+              const detail = await check("GET",path,200,a.token);
+              assert.equal(detail.sources[0].isNew,queries.length===5);
+            }
+            assert.equal(new Set(queries.map(q=>q.query)).size,4);
+            assert.ok(queries.every(q=>q.query.includes("Brazil") && q.time_range==="week"));
+            assert.equal(queries[1].topic,"news");
+            const watch = await check("POST","/competitors",201,a.token,{name:"Coffee brand"});
+            const path = "/competitors/"+watch.id+"/schedule";
+            await check("PATCH",path,404,b.token,{daily:true});
+            await check("PATCH",path,200,a.token,{daily:true});
+            tick(); tick();
+            const whereWatch = {watchId:watch.id,status:"SUCCEEDED"};
+            for(let i=0;i<50 && !(await prisma.researchRun.count({where:whereWatch}));i++)
+              await new Promise(resolve=>setTimeout(resolve,100));
+            assert.equal(await prisma.researchRun.count({where:whereWatch}),1);
+            assert.equal(queries.length,6);
+            assert.equal((await check("PATCH",path,200,a.token,{daily:false})).nextCheckAt,null);
             const payload = { type: "CUSTOM", title: "Isolation test" };
             const task = await check("POST", "/tasks", 201, a.token, payload);
             const cancel = "/tasks/" + task.id + "/cancel";
