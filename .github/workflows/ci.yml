@@ -7,6 +7,17 @@ on:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: growth_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:ci@localhost:5432/growth_test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -19,3 +30,41 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test
+      - run: pnpm --filter @growth/api db:push
+      - name: Check workspace isolation, task lifecycle and access revocation
+        working-directory: apps/api
+        run: |
+          node --import tsx --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { buildApp } from "./src/app.ts";
+          import { prisma } from "./src/db.ts";
+          const app = await buildApp();
+          async function check(method, url, status, token, payload) {
+            const response = await app.inject({ method, url, payload,
+              headers: token ? { authorization: "Bearer " + token } : {} });
+            assert.equal(response.statusCode, status, method + " " + url);
+            return response.json();
+          }
+          try {
+            const register = name => check("POST", "/auth/register", 201, null, {
+              name, workspaceName: name, email: name + "@example.org", password: "CI-only-Strong-1234"
+            });
+            const a = await register("alpha");
+            const b = await register("beta");
+            const payload = { type: "CUSTOM", title: "Isolation test" };
+            const task = await check("POST", "/tasks", 201, a.token, payload);
+            const cancel = "/tasks/" + task.id + "/cancel";
+            await check("POST", cancel, 404, b.token);
+            assert.equal((await check("POST", cancel, 200, a.token)).status, "CANCELLED");
+            await check("POST", cancel, 409, a.token);
+            const where = { userId_workspaceId: { userId: a.user.id, workspaceId: a.workspace.id } };
+            await prisma.membership.update({ where, data: { role: "VIEWER" } });
+            await check("GET", "/tasks", 200, a.token);
+            await check("POST", "/tasks", 403, a.token, payload);
+            await prisma.membership.delete({ where });
+            await check("GET", "/tasks", 403, a.token);
+          } finally {
+            await app.close();
+            await prisma.$disconnect();
+          }
+          JS
