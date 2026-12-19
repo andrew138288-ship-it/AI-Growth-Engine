@@ -184,6 +184,9 @@ model AuditLog {
 }
 
 model ResearchRun {
+  watchId String?
+  timeRange String?
+  @@index([workspaceId, watchId, createdAt])
   id          String           @id @default(cuid())
   workspaceId String
   category    ResearchCategory
@@ -217,6 +220,8 @@ model ResearchSource {
 }
 
 model CompetitorWatch {
+  nextCheckAt DateTime?
+  @@index([nextCheckAt])
   id          String   @id @default(cuid())
   workspaceId String
   name        String
