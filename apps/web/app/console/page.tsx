@@ -58,7 +58,14 @@ export default function ConsolePage() {
   const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
-  const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);\n  const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");\n  const [contentLanguage, setContentLanguage] = useState("English");\n  const [contentGoal, setContentGoal] = useState("Build awareness and engagement");\n  const [contentTone, setContentTone] = useState("clear, helpful and credible");\n  const [contentTopic, setContentTopic] = useState("");\n  const [contentAudience, setContentAudience] = useState("");\n  const [contentContext, setContentContext] = useState("");
+  const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);
+  const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");
+  const [contentLanguage, setContentLanguage] = useState("English");
+  const [contentGoal, setContentGoal] = useState("Build awareness and engagement");
+  const [contentTone, setContentTone] = useState("clear, helpful and credible");
+  const [contentTopic, setContentTopic] = useState("");
+  const [contentAudience, setContentAudience] = useState("");
+  const [contentContext, setContentContext] = useState("");
   const [researchCategory, setResearchCategory] = useState("MARKET");
   const [researchQuery, setResearchQuery] = useState("");
   const [researchCountry, setResearchCountry] = useState("");
