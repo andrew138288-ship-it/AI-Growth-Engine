@@ -134,6 +134,25 @@ export default function ConsolePage() {
     } finally { setBusy(false); }
   }
 
+  async function researchCompetitor(competitor: Competitor) {
+    if (!session) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await request<ResearchResult>("/research/search", session.token, {
+        method: "POST",
+        body: JSON.stringify({
+          category: "COMPETITOR",
+          query: `Analyze competitor ${competitor.name}: products, positioning, pricing signals, target audience, customer feedback and recent public marketing activity. Website: ${competitor.website ?? "not supplied"}. Social handle: ${competitor.handle ?? "not supplied"}.`,
+        }),
+      });
+      setLatestResearch(result);
+      setSection("research");
+      setNotice(`Competitor research completed for ${competitor.name}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Competitor research failed");
+    } finally { setBusy(false); }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>, path: string, body: unknown, success: string) {
     event.preventDefault();
     if (!session) return;
@@ -225,7 +244,7 @@ export default function ConsolePage() {
               <button className="primary-button" disabled={busy}>Add competitor</button>
             </div><p className="console-muted">Watchlist registration is active. Automated monitoring and change alerts will be delivered in the next P1 increment using permitted public sources and official APIs.</p>
           </form>
-          <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td></tr>)}{competitors.length===0&&<tr><td colSpan={4} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
+          <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th><th>Action</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td><td><button className="table-action" disabled={busy} onClick={()=>void researchCompetitor(x)}>Research ↗</button></td></tr>)}{competitors.length===0&&<tr><td colSpan={5} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
         </div>}
         {section === "accounts" && <div className="console-content">
           <form className="console-inline-form" onSubmit={e=>submit(e,"/accounts",{platform,displayName,profileUrl:profileUrl || undefined},"Social account added to inventory.")}>
