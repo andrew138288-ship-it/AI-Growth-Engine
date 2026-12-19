@@ -35,7 +35,15 @@ function slugify(value: string) {
 
 async function requireAuth(request: FastifyRequest) {
   await request.jwtVerify();
-  return request.user as AuthUser;
+  const auth = request.user as AuthUser;
+  const membership = await prisma.membership.findUnique({
+    where: { userId_workspaceId: { userId: auth.sub, workspaceId: auth.workspaceId } },
+    select: { role: true },
+  });
+  if (!membership) {
+    throw Object.assign(new Error("workspace_membership_required"), { statusCode: 403 });
+  }
+  auth.role = membership.role;
 }
 
 function canWrite(role: AuthUser["role"]) {
