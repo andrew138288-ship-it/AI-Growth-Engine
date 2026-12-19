@@ -114,7 +114,7 @@ export function social(app:FastifyInstance, guard:(r:FastifyRequest)=>Promise<vo
     if(!input.success||Date.parse(input.data.due)<=Date.now())return res.code(400).send({error:"Choose a future time and confirm publication"});
     const {draftId,accountId,community,due}=input.data;
     const draft=await prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,status:"APPROVED"}});
-    const account=await prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,status:"CONNECTED"}});
+    const account=await prisma.socialAccount.findFirst({where:{workspaceId,id:accountId}});
     const grant=await prisma.socialGrant.findFirst({where:{workspaceId,accountId}});
     if(!draft||!account||draft.platform!==account.platform||(!manual(account.platform)&&(account.status!=="CONNECTED"||grant?.provider!==account.platform)))return res.code(409).send({error:"Check approved draft and matching account"});
     const platform=account.platform;
