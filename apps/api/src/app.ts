@@ -1,3 +1,4 @@
+import {researchSkills} from "./research-skills.js";
 import { social } from "./social.js";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
@@ -695,5 +696,6 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   social(app, requireAuth);
+  researchSkills(app, requireAuth);
   return app;
 }
