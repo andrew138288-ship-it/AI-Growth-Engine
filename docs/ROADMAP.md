@@ -10,7 +10,8 @@
 - [x] AES-256-GCM encryption for provider secrets; secret values are never returned by list APIs.
 - [ ] Add persistent background queue execution and retry/dead-letter policy.
 - [ ] Add refresh-token/session revocation and password reset.
-- [ ] Add web login and functional account/API/task management screens.
+- [x] Add web login and functional account/API/task management screens, plus team and audit views.
+- [ ] Add UI role editing and member invitations.
 - [ ] Verify install, migration, build and startup in a clean Windows environment.
 
 ## P1 — Intelligence
