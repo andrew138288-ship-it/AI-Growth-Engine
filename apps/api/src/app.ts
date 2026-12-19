@@ -3,6 +3,7 @@ import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
 import { encryptSecret } from "./security.js";
 
@@ -241,7 +242,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     try { encrypted = encryptSecret(parsed.data.secret); }
     catch { return reply.code(503).send({ error: "credential_encryption_not_configured" }); }
     const integration = await prisma.apiIntegration.create({
-      data: { workspaceId: auth.workspaceId, provider: parsed.data.provider, label: parsed.data.label, metadata: parsed.data.metadata, status: "PENDING", ...encrypted },
+      data: { workspaceId: auth.workspaceId, provider: parsed.data.provider, label: parsed.data.label, metadata: parsed.data.metadata as Prisma.InputJsonObject, status: "PENDING", ...encrypted },
       select: { id: true, provider: true, label: true, status: true, metadata: true, createdAt: true },
     });
     await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "integration.created", resource: "api_integration", resourceId: integration.id } });
@@ -282,7 +283,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         workspaceId: auth.workspaceId,
         type: parsed.data.type,
         title: parsed.data.title,
-        payload: parsed.data.payload,
+        payload: parsed.data.payload as Prisma.InputJsonObject,
         scheduledAt: parsed.data.scheduledAt ? new Date(parsed.data.scheduledAt) : null,
       },
     });
