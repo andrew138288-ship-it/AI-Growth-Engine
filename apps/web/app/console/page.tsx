@@ -101,6 +101,9 @@ export default function ConsolePage() {
     try {
       await request(path, session.token, { method: "POST", body: JSON.stringify(body) });
       setNotice(success);
+      if (path === "/integrations") setSecret("");
+      if (path === "/accounts") { setDisplayName(""); setProfileUrl(""); }
+      if (path === "/tasks") setTaskTitle("");
       await loadSection();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Action failed");
