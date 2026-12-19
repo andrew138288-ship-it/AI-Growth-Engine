@@ -1,0 +1,161 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  OPERATOR
+  VIEWER
+}
+
+enum SocialPlatform {
+  INSTAGRAM
+  FACEBOOK
+  TIKTOK
+  YOUTUBE
+  LINKEDIN
+  X
+  REDDIT
+  PINTEREST
+  THREADS
+}
+
+enum ConnectionStatus {
+  NOT_CONNECTED
+  PENDING
+  CONNECTED
+  EXPIRED
+  ERROR
+  DISABLED
+}
+
+enum TaskStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum TaskType {
+  RESEARCH
+  CONTENT_GENERATION
+  MEDIA_RENDER
+  PUBLISH
+  ANALYTICS_SYNC
+  CUSTOM
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  memberships  Membership[]
+  auditEvents  AuditLog[]   @relation("AuditActor")
+}
+
+model Workspace {
+  id           String          @id @default(cuid())
+  name         String
+  slug         String          @unique
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  memberships  Membership[]
+  accounts     SocialAccount[]
+  integrations ApiIntegration[]
+  tasks        Task[]
+  auditEvents  AuditLog[]
+}
+
+model Membership {
+  id          String        @id @default(cuid())
+  userId      String
+  workspaceId String
+  role        WorkspaceRole @default(VIEWER)
+  createdAt   DateTime      @default(now())
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId, role])
+}
+
+model SocialAccount {
+  id                String           @id @default(cuid())
+  workspaceId       String
+  platform          SocialPlatform
+  displayName       String
+  platformAccountId String?
+  profileUrl        String?
+  status            ConnectionStatus @default(NOT_CONNECTED)
+  scopes            String[]         @default([])
+  lastVerifiedAt    DateTime?
+  lastError         String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  workspace         Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, platform])
+}
+
+model ApiIntegration {
+  id               String           @id @default(cuid())
+  workspaceId      String
+  provider         String
+  label            String
+  status           ConnectionStatus @default(NOT_CONNECTED)
+  secretCiphertext String?
+  secretIv         String?
+  secretTag        String?
+  metadata         Json             @default("{}")
+  lastVerifiedAt   DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider, label])
+}
+
+model Task {
+  id          String     @id @default(cuid())
+  workspaceId String
+  type        TaskType
+  status      TaskStatus @default(QUEUED)
+  title       String
+  payload     Json       @default("{}")
+  result      Json?
+  error       String?
+  scheduledAt DateTime?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status, createdAt])
+}
+
+model AuditLog {
+  id          String    @id @default(cuid())
+  workspaceId String
+  actorId     String?
+  action      String
+  resource    String
+  resourceId  String?
+  details     Json      @default("{}")
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  actor       User?     @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+}
