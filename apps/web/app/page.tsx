@@ -17,7 +17,7 @@ export default function Home() {
         <div className="sidebar-footer"><span className="status-dot" /> Local development</div>
       </aside>
       <section className="main">
-        <header className="topbar"><div><div className="eyebrow">OPERATIONS / OVERVIEW</div><h1>Growth command center</h1></div><span className="phase-pill">FOUNDATION · P0</span></header>
+        <header className="topbar"><div><div className="eyebrow">OPERATIONS / OVERVIEW</div><h1>Growth command center</h1></div><a className="phase-pill" href="/console" style={{ textDecoration: "none" }}>OPEN WORKSPACE ↗</a></header>
         <section className="hero">
           <div><div className="eyebrow light">AI GROWTH ENGINE</div><h2>Turn market signals<br />into measurable growth.</h2><p>One workspace for research, content operations and compliant social publishing.</p></div>
           <div className="hero-orbit"><div className="orbit-core">G</div><span className="orbit-node node-a">Research</span><span className="orbit-node node-b">Create</span><span className="orbit-node node-c">Publish</span></div>
