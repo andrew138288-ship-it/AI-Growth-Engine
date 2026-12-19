@@ -356,38 +356,20 @@ jobs:
             await page.locator('input[type=email]').fill(email);
             await page.locator('input[type=password]').fill(password);
             await page.getByRole("button",{name:"Sign in",exact:true}).click();
-            await page.locator(".ge-map").waitFor();
-            assert.equal(await page.locator(".ge-lines .off").count(),28);
-            await prisma.socialAccount.create({data:{workspaceId:workspace.id,platform:"TIKTOK",displayName:"Fixture creator",status:"CONNECTED"}});
-            await page.getByText("刷新数据 ↻").click();
-            await page.locator(".ge-lines .wired").first().waitFor({state:"attached"});
+            await page.getByText("继续打磨 1 份草稿").waitFor();
             for(const width of [1440,1100,390,320]){
               await page.setViewportSize({width,height:900});
-              const ok=await page.locator(".ge-map").evaluate(el=>{
-                const rails=Array.from(el.querySelectorAll(".ge-rail"));
-                return el.getBoundingClientRect().right<=innerWidth && rails.length===2 && rails.every((rail,i)=>{
-                  const buttons=Array.from(rail.querySelectorAll("button"));
-                  const paths=el.querySelectorAll(".ge-lines")[i].querySelectorAll("path");
-                  const hub=el.querySelectorAll(".ge-unit")[i].getBoundingClientRect();
-                  return buttons.length===14&&paths.length===14&&buttons.every((button,j)=>{
-                    const b=button.getBoundingClientRect(),path=paths[j];
-                    if(!button.querySelector("svg")||b.right>innerWidth||b.left<0)return false;
-                    if(innerWidth<=1050)return hub.right<=innerWidth;
-                    const m=path.getScreenCTM();
-                    const a=path.getPointAtLength(i?path.getTotalLength():0).matrixTransform(m);
-                    const z=path.getPointAtLength(i?0:path.getTotalLength()).matrixTransform(m);
-                    return Math.abs((i?b.left:b.right)-a.x)<2&&Math.abs(b.top+b.height/2-a.y)<2&&Math.abs((i?hub.right:hub.left)-z.x)<2&&z.y>hub.top&&z.y<hub.bottom;
-                  });
-                });
-              });
-              assert.ok(ok,"Cockpit geometry at "+width);
+              assert.equal(await page.locator(".desk .day").count(),7);
+              assert.ok(await page.locator(".desk").evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth),"Width "+width);
+              await page.locator(".day").nth(2).click();
+              await page.locator(".day[aria-pressed=true]").getByText(/.+/).first().waitFor();
+              assert.equal(await page.locator(".day").nth(2).getAttribute("aria-pressed"),"true");
             }
             await page.setViewportSize({width:1440,height:900});
-            await page.getByRole("button",{name:"TikTok",exact:true}).click();
-            await page.getByText("进入市场研究 ↗").click();
-            assert.match(await page.locator(".research-query-label input").inputValue(),/^TikTok/);
-            await page.locator("nav").getByText("驾驶舱").click();
-            await page.getByText("查看自动选题 →").click();
+            await page.locator('[data-act="expand"]').click();
+            assert.equal(await page.locator(".channel button").count(),14);
+            await page.locator('[data-act="tab:2"]').click();
+            await page.locator(".desk .task").getByText("Coffee",{exact:true}).click();
             await page.getByText("Adapt copy and export media").click();
             for(const name of ["PNG","SRT","WEBM"]){
               const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name,exact:true}).click()]);
