@@ -260,3 +260,30 @@ model ContentDraft {
 
   @@index([workspaceId, status, createdAt])
 }
+
+model SocialGrant {
+  id String @id @default(cuid())
+  workspaceId String
+  userId String
+  expires DateTime
+  accountId String? @unique
+  credential Json?
+  @@index([workspaceId,userId])
+}
+
+model Publication {
+  id String @id @default(cuid())
+  workspaceId String
+  userId String
+  accountId String
+  draftId String
+  community String
+  title String
+  body String
+  due DateTime
+  status String @default("QUEUED")
+  result String?
+  updatedAt DateTime @updatedAt
+  @@unique([workspaceId, draftId, community, accountId])
+  @@index([status,due])
+}
