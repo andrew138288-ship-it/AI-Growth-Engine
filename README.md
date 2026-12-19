@@ -7,7 +7,7 @@ An evidence-driven platform for overseas social growth: market intelligence, aud
 | Phase | Module | Scope |
 | --- | --- | --- |
 | P0 | Foundation | Database, users and roles, workspace/account center, API integration management, task center |
-| P1 | Market intelligence | Country research, competitor monitoring, trend discovery, customer discovery |
+| P1 | Market intelligence | Country research, competitor watchlists, trend discovery, customer discovery |
 | P2 | AI content factory | Topics, copy, image/video production, subtitles, content review |
 | P3 | Social operations | Account authorization, channel adaptation, scheduling, publishing and publish history |
 
@@ -15,7 +15,7 @@ An evidence-driven platform for overseas social growth: market intelligence, aud
 
 Node.js 22 · pnpm workspaces · TypeScript · Next.js · Fastify · PostgreSQL · Redis · Prisma · Docker Compose.
 
-## Quick start (Windows / macOS / Linux)
+## Quick start
 
 Requirements: Node.js 22+, pnpm 9+, Docker Desktop.
 
@@ -30,22 +30,30 @@ pnpm dev
 ```
 
 Web: http://localhost:3000  
+Workspace console: http://localhost:3000/console  
 API health: http://localhost:4000/health  
-API readiness (checks PostgreSQL): http://localhost:4000/ready
+API readiness: http://localhost:4000/ready
 
 Set a strong `JWT_SECRET` and a 64-character hex `CREDENTIALS_ENCRYPTION_KEY` in `.env` before using account or integration management. Generate an encryption key with `openssl rand -hex 32`. Never commit `.env`.
 
 ## P0 API
 
-- `POST /auth/register` — create user and owner workspace.
-- `POST /auth/login` — authenticate and receive an 8-hour bearer token.
-- `GET /auth/me` — current user and role.
-- `GET /workspace` — workspace summary.
-- `GET/POST/PATCH /accounts` — social account inventory (OAuth connection is a later P3 integration).
-- `GET/POST/DELETE /integrations` — provider credential metadata; secrets are AES-256-GCM encrypted at rest and never returned by list APIs.
-- `GET/POST /tasks`, `POST /tasks/:id/cancel` — task center API. Persistent worker execution/retries are still pending.
+- `POST /auth/register`, `POST /auth/login`, `GET /auth/me`
+- `GET /workspace`, `GET /members`, `PATCH /members/:id/role`
+- `GET/POST/PATCH/DELETE /accounts` — social account inventory; OAuth is a P3 integration.
+- `GET/POST/DELETE /integrations` — provider credentials encrypted at rest with AES-256-GCM; secrets never returned by list APIs.
+- `GET/POST /tasks`, `POST /tasks/:id/cancel` — persistent task records; worker execution/retries remain pending.
+- `GET /audit-logs` — workspace audit trail.
 
-Authenticated endpoints require `Authorization: Bearer <token>`. Write operations require OWNER, ADMIN or OPERATOR role. Each account, integration and task change is audited.
+Authenticated endpoints require `Authorization: Bearer <token>`. Write operations require OWNER, ADMIN or OPERATOR role; role assignment is restricted to OWNER/ADMIN with owner protection.
+
+## P1 API
+
+- `POST /research/search` — source-backed search for MARKET, COMPETITOR, TREND or CUSTOMER topics.
+- `GET /research/runs`, `GET /research/runs/:id` — saved research runs and evidence sources.
+- `GET/POST/DELETE /competitors` — competitor watchlist.
+
+Configure a Tavily credential through the console using provider name `tavily`. Research uses Tavily's official Search API and stores the source title, URL, snippet, relevance score and retrieval timestamp. Automated recurring competitor monitoring and alerting are still pending.
 
 ## Principles
 
@@ -59,4 +67,4 @@ See `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, and `docs/SECURITY.md`.
 
 ## Current status
 
-P0 foundation APIs and data models are under implementation on `develop`. The repository's CI must pass and the app must be exercised against a local PostgreSQL instance before P0 is called complete. P1-P3 are roadmap scope, not yet delivered.
+P0 workspace foundations and the first P1 research workflow are implemented on `develop`. CI is required before merging. P2 content generation and P3 publishing are roadmap scope and are not yet delivered.
