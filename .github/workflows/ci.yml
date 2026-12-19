@@ -68,3 +68,66 @@ jobs:
             await prisma.$disconnect();
           }
           JS
+      - name: Start production builds and verify console, accounts and API integrations
+        working-directory: apps/api
+        run: |
+          export CREDENTIALS_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          export JWT_SECRET="$(openssl rand -hex 32)"
+          export NODE_ENV=production WEB_ORIGIN=http://localhost:3000
+          node dist/index.js &
+          api=$!
+          pnpm --filter @growth/web start &
+          web=$!
+          trap 'kill "$api" "$web" || true' EXIT
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:4000/ready
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:3000/console -o /tmp/console.html
+          test -s /tmp/console.html
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { randomUUID } from "node:crypto";
+          import { prisma } from "./dist/db.js";
+          import { decryptSecret } from "./dist/security.js";
+          const secret = randomUUID();
+          async function check(method, path, status, token, data) {
+            const headers = {origin: "http://localhost:3000"};
+            if (token) headers.authorization = "Bearer " + token;
+            if (data) headers["content-type"] = "application/json";
+            const response = await fetch("http://127.0.0.1:4000" + path, {
+              method, headers, body: JSON.stringify(data)
+            });
+            assert.equal(response.status, status, method + " " + path);
+            assert.equal(response.headers.get("access-control-allow-origin"), headers.origin);
+            const body = await response.text();
+            assert.ok(!body.includes(secret) && !/secretCiphertext|secretIv|secretTag/.test(body));
+            return body && JSON.parse(body);
+          }
+          const register = name => check("POST", "/auth/register", 201, null, {
+            name, workspaceName: name, email: name + "@example.org", password: randomUUID()
+          });
+          try {
+            const a = await register("gamma"), b = await register("delta");
+            for (const path of ["/accounts", "/integrations"]) {
+              await check("GET", path, 401);
+              const account = path === "/accounts";
+              const data = account ? {platform:"REDDIT",displayName:"Smoke account"} :
+                {provider:"ci",label:"Smoke integration",secret};
+              const item = await check("POST", path, 201, a.token, data);
+              const url = path + "/" + item.id;
+              if (account) {
+                await check("PATCH", url, 404, b.token, {displayName:"Blocked"});
+                await check("PATCH", url, 200, a.token, {displayName:"Updated"});
+              } else {
+                assert.equal(item.status, "PENDING");
+                const row = await prisma.apiIntegration.findUniqueOrThrow({where:{id:item.id}});
+                assert.ok(row.secretCiphertext !== secret && decryptSecret(row) === secret);
+              }
+              assert.deepEqual(await check("GET", path, 200, b.token), []);
+              await check("DELETE", url, 404, b.token);
+              const [saved] = await check("GET", path, 200, a.token);
+              assert.equal(saved.id, item.id);
+              if (account) assert.equal(saved.displayName, "Updated");
+              await check("DELETE", url, 204, a.token);
+              assert.deepEqual(await check("GET", path, 200, a.token), []);
+            }
+          } finally { await prisma.$disconnect(); }
+          JS
