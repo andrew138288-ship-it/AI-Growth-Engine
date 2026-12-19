@@ -1,3 +1,4 @@
+import { social } from "./social.js";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
@@ -233,7 +234,11 @@ export async function buildApp(): Promise<FastifyInstance> {
     const { id } = request.params as { id: string };
     const existing = await prisma.socialAccount.findFirst({ where: { id, workspaceId: auth.workspaceId } });
     if (!existing) return reply.code(404).send({ error: "account_not_found" });
-    await prisma.socialAccount.delete({ where: { id } });
+    await prisma.$transaction([
+      prisma.socialGrant.deleteMany({where:{accountId:id,workspaceId:auth.workspaceId}}),
+      prisma.publication.updateMany({where:{accountId:id,workspaceId:auth.workspaceId,status:"QUEUED"},data:{status:"CANCELLED"}}),
+      prisma.socialAccount.delete({where:{id}})
+    ]);
     await prisma.auditLog.create({ data: { workspaceId: auth.workspaceId, actorId: auth.sub, action: "account.deleted", resource: "social_account", resourceId: id } });
     return reply.code(204).send();
   });
@@ -514,7 +519,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         secretIv: integration.secretIv,
         secretTag: integration.secretTag,
       });
-      const model = process.env.OPENAI_TEXT_MODEL ?? "gpt-6-luna";
+      const model = process.env.OPENAI_TEXT_MODEL ?? "gpt-4.1-mini";
       const prompt = [
         "Create one original, useful social media post for the requested audience.",
         "Follow the selected platform's typical format and keep the language natural rather than generic.",
@@ -688,5 +693,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     return prisma.task.update({ where: { id }, data: { status: "CANCELLED", finishedAt: new Date() } });
   });
 
+  social(app, requireAuth);
   return app;
 }
