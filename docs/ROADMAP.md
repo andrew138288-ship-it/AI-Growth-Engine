@@ -11,13 +11,14 @@
 - [x] Web login and functional account/API/task management screens, plus team and audit views.
 - [ ] Add persistent background queue execution and retry/dead-letter policy.
 - [ ] Add refresh-token/session revocation and password reset.
-- [ ] Add UI role editing and member invitations.
+- [x] Add UI role editing with owner/admin permission boundaries.
+- [ ] Add member invitations and account deactivation.
 - [ ] Verify database migrations and clean Windows startup; CI build/typecheck/test are passing on the current P0 console baseline.
 
 ## P1 — Intelligence
 - [x] Source-backed search workflow with saved evidence, provenance, relevance score and retrieval time.
 - [x] Market research query workflow with country and industry scoping.
-- [x] Competitor watchlist CRUD.
+- [x] Competitor watchlist CRUD with one-click Tavily competitor research.
 - [x] Research categories for market, competitor, trend and customer discovery.
 - [ ] Automated competitor monitoring, scheduled refresh and change alerts.
 - [ ] Audience pain-point clustering from permitted public social data.
