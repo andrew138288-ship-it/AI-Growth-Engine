@@ -52,6 +52,7 @@ export default function ConsolePage() {
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [memberRoleDrafts, setMemberRoleDrafts] = useState<Record<string, string>>({});
   const [audit, setAudit] = useState<Audit[]>([]);
   const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
@@ -131,6 +132,22 @@ export default function ConsolePage() {
       setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Research request failed. Check that a Tavily API key is configured.");
+    } finally { setBusy(false); }
+  }
+
+  async function updateMemberRole(member: Member) {
+    if (!session) return;
+    const role = memberRoleDrafts[member.id] ?? member.role;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await request(`/members/${member.id}/role`, session.token, {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      });
+      setNotice(`Updated ${member.user.name}'s role to ${role}.`);
+      setMembers(await request<Member[]>("/members", session.token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update member role");
     } finally { setBusy(false); }
   }
 
@@ -278,7 +295,7 @@ export default function ConsolePage() {
           </form>
           <div className="console-table-wrap"><table><thead><tr><th>Task</th><th>Type</th><th>Status</th><th>Created</th></tr></thead><tbody>{tasks.map(t=><tr key={t.id}><td>{t.title}</td><td>{t.type}</td><td><span className="state-tag">{t.status}</span></td><td>{new Date(t.createdAt).toLocaleString()}</td></tr>)}{tasks.length===0&&<tr><td colSpan={4} className="empty-row">No tasks queued yet.</td></tr>}</tbody></table></div>
         </div>}
-        {section === "team" && <div className="console-content"><div className="console-table-wrap"><table><thead><tr><th>Member</th><th>Email</th><th>Role</th><th>Account</th></tr></thead><tbody>{members.map(m=><tr key={m.id}><td>{m.user.name}</td><td>{m.user.email}</td><td><span className="state-tag">{m.role}</span></td><td>{m.user.isActive?"Active":"Disabled"}</td></tr>)}{members.length===0&&<tr><td colSpan={4} className="empty-row">No members found.</td></tr>}</tbody></table></div><p className="console-muted">Role assignment endpoints are available to workspace owners and admins. UI role editing will be added after permission regression tests.</p></div>}
+        {section === "team" && <div className="console-content"><div className="console-table-wrap"><table><thead><tr><th>Member</th><th>Email</th><th>Role</th><th>Account</th><th>Action</th></tr></thead><tbody>{members.map(m=><tr key={m.id}><td>{m.user.name}</td><td>{m.user.email}</td><td>{m.role === "OWNER" ? <span className="state-tag">OWNER</span> : (session.workspace.role === "OWNER" || session.workspace.role === "ADMIN") ? <select className="role-select" value={memberRoleDrafts[m.id] ?? m.role} onChange={e=>setMemberRoleDrafts(v=>({...v,[m.id]:e.target.value}))}><option value="ADMIN">ADMIN</option><option value="OPERATOR">OPERATOR</option><option value="VIEWER">VIEWER</option></select> : <span className="state-tag">{m.role}</span>}</td><td>{m.user.isActive?"Active":"Disabled"}</td><td>{m.role !== "OWNER" && (session.workspace.role === "OWNER" || session.workspace.role === "ADMIN") ? <button className="table-action" disabled={busy || (memberRoleDrafts[m.id] ?? m.role) === m.role} onClick={()=>void updateMemberRole(m)}>Save role</button> : "—"}</td></tr>)}{members.length===0&&<tr><td colSpan={5} className="empty-row">No members found.</td></tr>}</tbody></table></div><p className="console-muted">Owners and admins can change member roles. The API prevents admins from promoting another member to ADMIN and protects the workspace OWNER role. Invitations and account deactivation are a later P0 item.</p></div>}
         {section === "audit" && <div className="console-content"><div className="console-table-wrap"><table><thead><tr><th>Action</th><th>Resource</th><th>Actor</th><th>Time</th></tr></thead><tbody>{audit.map(a=><tr key={a.id}><td>{a.action}</td><td>{a.resource}</td><td>{a.actor?.name ?? "System"}</td><td>{new Date(a.createdAt).toLocaleString()}</td></tr>)}{audit.length===0&&<tr><td colSpan={4} className="empty-row">No audit events yet.</td></tr>}</tbody></table></div></div>}
         <footer className="console-footer">AI Growth Engine · Workspace operations · P0 in progress</footer>
       </section>
