@@ -64,7 +64,7 @@ export default function ConsolePage() {
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
   const [topics,setTopics]=useState<{title:string;url:string}[]>([]);
-  const [posts,setPosts]=useState<{platform:string;id:string;title:string;status:string;community:string;due:string;result?:string}[]>([]);
+  const [posts,setPosts]=useState<{body:string;settings?:{url?:string};platform:string;id:string;title:string;status:string;community:string;due:string;result?:string}[]>([]);
   const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);
   const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");
   const [contentLanguage, setContentLanguage] = useState("English");
@@ -161,7 +161,7 @@ export default function ConsolePage() {
   async function act(path:string,data:unknown){
     if(!session)return;
     setBusy(true);setError("");
-    try{await request(path,session.token,{method:"POST",body:JSON.stringify(data)});await loadSection();}
+    try{const result=await request<{count?:number}>(path,session.token,{method:"POST",body:JSON.stringify(data)});await loadSection();if(result?.count)setNotice(result.count+" authorized accounts synced");}
     catch(e){setError(e instanceof Error?e.message:"Request failed");}
     finally{setBusy(false);}
   }
@@ -385,16 +385,21 @@ export default function ConsolePage() {
           </section>
           <section className="console-inline-form">
             <h2>Publishing calendar</h2>
-            {["REDDIT","FACEBOOK","TIKTOK","YOUTUBE"].map(p=><button key={p} className="table-action" onClick={()=>void connectChannel(p)}>Connect {p}</button>)}
+            {["REDDIT","FACEBOOK","TIKTOK","YOUTUBE","TWITCH"].map(p=><button key={p} className="table-action" onClick={()=>void connectChannel(p)}>Connect {p}</button>)}
+            <p>Instagram · X · LinkedIn · Discord · Threads · Pinterest — authorize in Postiz, then add provider <strong>postiz</strong> in API integrations.</p>
+            <button className="table-action" disabled={busy} onClick={()=>void act("/postiz/sync",{})}>Sync Postiz accounts</button>
             <button className="table-action" onClick={()=>void loadSection()}>Refresh history</button>
             {!posts.length&&<p>Approve a supported draft to schedule a post.</p>}
             {posts.map(p=><p key={p.id}>{p.title} · {p.platform} {p.community&&"r/"+p.community} · {new Date(p.due).toLocaleString()} · {p.status} {p.result}
+            {p.status==="HANDOFF"&&<span><textarea readOnly value={p.title+"\n\n"+p.body} onFocus={e=>e.target.select()}/>
+            {p.settings?.url&&<a href={p.settings.url} target="_blank" rel="noreferrer">Open media</a>}
+            <button className="table-action" onClick={()=>{const url=window.prompt("Paste the HTTPS link after posting manually");if(url)void act("/publications/"+p.id+"/receipt",{url});}}>Record manual post link</button></span>}
             {p.status==="QUEUED"&&<button className="table-action" onClick={()=>void act("/publications/"+p.id+"/cancel",{})}>Cancel</button>}</p>)}
           </section>
           <form className="console-inline-form" onSubmit={generateContent}>
             <h2>Generate platform-ready social copy</h2>
             <div className="form-row research-form-row">
-              <label>Platform<select value={contentPlatform} onChange={e=>setContentPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS"].map(x=><option key={x}>{x}</option>)}</select></label>
+              <label>Platform<select value={contentPlatform} onChange={e=>setContentPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS","TWITCH","DISCORD","SNAPCHAT","KWAI","LEMON8"].map(x=><option key={x}>{x}</option>)}</select></label>
               <label>Language<input value={contentLanguage} onChange={e=>setContentLanguage(e.target.value)} /></label>
               <label>Campaign goal<input value={contentGoal} onChange={e=>setContentGoal(e.target.value)} /></label>
               <label>Tone<input value={contentTone} onChange={e=>setContentTone(e.target.value)} /></label>
@@ -430,10 +435,12 @@ export default function ConsolePage() {
             </form>}
           </article>)}{contentDrafts.length===0&&<div className="empty-content">No content drafts yet. Configure OpenAI and generate your first draft.</div>}</div>
         </div>}
-        {section === "accounts" && <div className="console-content">{["REDDIT","FACEBOOK","TIKTOK","YOUTUBE"].map(p=><button key={p} className="table-action" onClick={()=>void connectChannel(p)}>Connect {p}</button>)}
+        {section === "accounts" && <div className="console-content">{["REDDIT","FACEBOOK","TIKTOK","YOUTUBE","TWITCH"].map(p=><button key={p} className="table-action" onClick={()=>void connectChannel(p)}>Connect {p}</button>)}
+            <p>Instagram · X · LinkedIn · Discord · Threads · Pinterest — authorize in Postiz, then add provider <strong>postiz</strong> in API integrations.</p>
+            <button className="table-action" disabled={busy} onClick={()=>void act("/postiz/sync",{})}>Sync Postiz accounts</button>
           <form className="console-inline-form" onSubmit={e=>submit(e,"/accounts",{platform,displayName,profileUrl:profileUrl || undefined},"Social account added to inventory.")}>
             <h2>Add social account</h2><div className="form-row">
-              <label>Platform<select value={platform} onChange={e=>setPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS"].map(x=><option key={x}>{x}</option>)}</select></label>
+              <label>Platform<select value={platform} onChange={e=>setPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS","TWITCH","DISCORD","SNAPCHAT","KWAI","LEMON8"].map(x=><option key={x}>{x}</option>)}</select></label>
               <label>Account name<input required minLength={2} value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder="@brand or channel name" /></label>
               <label>Profile URL<input type="url" value={profileUrl} onChange={e=>setProfileUrl(e.target.value)} placeholder="https://…" /></label>
               <button className="primary-button" disabled={busy}>Add account</button>
