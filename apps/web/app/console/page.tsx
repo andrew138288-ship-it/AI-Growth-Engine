@@ -1,5 +1,6 @@
 "use client";
 
+import { Schedule } from "./schedule";
 import { Media } from "./media";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
@@ -63,7 +64,7 @@ export default function ConsolePage() {
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
   const [competitors, setCompetitors] = useState<Competitor[]>([]);
   const [topics,setTopics]=useState<{title:string;url:string}[]>([]);
-  const [posts,setPosts]=useState<{id:string;title:string;status:string;community:string;due:string;result?:string}[]>([]);
+  const [posts,setPosts]=useState<{platform:string;id:string;title:string;status:string;community:string;due:string;result?:string}[]>([]);
   const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);
   const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");
   const [contentLanguage, setContentLanguage] = useState("English");
@@ -165,17 +166,18 @@ export default function ConsolePage() {
     finally{setBusy(false);}
   }
 
-  async function connectReddit(){
+  async function connectChannel(platform:string){
+    const base=platform==="REDDIT"?"/reddit":"/channels/"+platform;
     if(!session)return;
     const popup=window.open("about:blank","_blank","popup,width=620,height=760");
     if(!popup){setError("Enable popups for authorization");return;}
     try{
-      const {url}=await request<{url:string}>("/reddit/start",session.token,{method:"POST",body:"{}"});
+      const {url}=await request<{url:string}>(base+"/start",session.token,{method:"POST",body:"{}"});
       const receive=(e:MessageEvent)=>{
         if(e.origin!==location.origin||e.source!==popup)return;
         window.removeEventListener("message",receive);
         if(!e.data?.code||e.data.state!==new URL(url).searchParams.get("state")){setError("Authorization cancelled");return;}
-        void act("/reddit/finish",e.data);
+        void act(base+"/finish",e.data);
       };
       window.addEventListener("message",receive);
       setTimeout(()=>window.removeEventListener("message",receive),600000);
@@ -382,11 +384,11 @@ export default function ConsolePage() {
             {topics.map(t=><p key={t.title}><button className="table-action" onClick={()=>setContentTopic(t.title.slice(0,240))}>{t.title}</button> <a href={t.url} target="_blank" rel="noreferrer">Source ↗</a></p>)}
           </section>
           <section className="console-inline-form">
-            <h2>Reddit publishing</h2>
-            <button className="table-action" onClick={()=>void connectReddit()}>Connect Reddit</button>
+            <h2>Publishing calendar</h2>
+            {["REDDIT","FACEBOOK","TIKTOK","YOUTUBE"].map(p=><button key={p} className="table-action" onClick={()=>void connectChannel(p)}>Connect {p}</button>)}
             <button className="table-action" onClick={()=>void loadSection()}>Refresh history</button>
-            {!posts.length&&<p>Approve a Reddit draft to schedule a text post.</p>}
-            {posts.map(p=><p key={p.id}>{p.title} · r/{p.community} · {new Date(p.due).toLocaleString()} · {p.status} {p.result}
+            {!posts.length&&<p>Approve a supported draft to schedule a post.</p>}
+            {posts.map(p=><p key={p.id}>{p.title} · {p.platform} {p.community&&"r/"+p.community} · {new Date(p.due).toLocaleString()} · {p.status} {p.result}
             {p.status==="QUEUED"&&<button className="table-action" onClick={()=>void act("/publications/"+p.id+"/cancel",{})}>Cancel</button>}</p>)}
           </section>
           <form className="console-inline-form" onSubmit={generateContent}>
@@ -414,6 +416,7 @@ export default function ConsolePage() {
               {d.status === "IN_REVIEW" && (session.workspace.role === "OWNER" || session.workspace.role === "ADMIN") ? <><button className="table-action" disabled={busy} onClick={()=>void contentAction(d.id,"approve")}>Approve</button><button className="table-action reject-action" disabled={busy} onClick={()=>void contentAction(d.id,"reject")}>Reject</button></> : null}
             </div>
             <Media title={d.title} body={d.body} tags={d.hashtags}/>
+            {d.status==="APPROVED"&&<Schedule draft={d} accounts={accounts} busy={busy} load={id=>request("/channels/creator/"+id,session.token)} send={data=>void act("/publications",data)}/>}
             {d.status==="APPROVED"&&d.platform==="REDDIT"&&<form className="console-inline-form" onSubmit={e=>{
               e.preventDefault();
               const data=new FormData(e.currentTarget);
@@ -427,7 +430,7 @@ export default function ConsolePage() {
             </form>}
           </article>)}{contentDrafts.length===0&&<div className="empty-content">No content drafts yet. Configure OpenAI and generate your first draft.</div>}</div>
         </div>}
-        {section === "accounts" && <div className="console-content"><button className="primary-button" onClick={()=>void connectReddit()}>Connect Reddit</button>
+        {section === "accounts" && <div className="console-content">{["REDDIT","FACEBOOK","TIKTOK","YOUTUBE"].map(p=><button key={p} className="table-action" onClick={()=>void connectChannel(p)}>Connect {p}</button>)}
           <form className="console-inline-form" onSubmit={e=>submit(e,"/accounts",{platform,displayName,profileUrl:profileUrl || undefined},"Social account added to inventory.")}>
             <h2>Add social account</h2><div className="form-row">
               <label>Platform<select value={platform} onChange={e=>setPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS"].map(x=><option key={x}>{x}</option>)}</select></label>
