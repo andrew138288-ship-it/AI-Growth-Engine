@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000";
-type Section = "overview" | "research" | "competitors" | "accounts" | "integrations" | "tasks" | "team" | "audit";
+type Section = "overview" | "research" | "competitors" | "content" | "accounts" | "integrations" | "tasks" | "team" | "audit";
 type UserSession = { token: string; user: { id: string; email: string; name: string }; workspace: { id: string; name: string; role: string } };
 type Account = { id: string; platform: string; displayName: string; profileUrl?: string | null; status: string };
 type Integration = { id: string; provider: string; label: string; status: string; metadata: Record<string, unknown> };
@@ -13,6 +13,7 @@ type Audit = { id: string; action: string; resource: string; createdAt: string; 
 type ResearchRun = { id: string; category: string; query: string; country?: string | null; industry?: string | null; answer?: string | null; status: string; resultCount: number; createdAt: string; _count?: { sources: number } };
 type ResearchResult = ResearchRun & { sources: { id: string; title: string; url: string; snippet: string; score?: number | null; publishedAt?: string | null }[] };
 type Competitor = { id: string; name: string; website?: string | null; platform?: string | null; handle?: string | null; notes?: string | null };
+type ContentDraft = { id: string; platform: string; language: string; goal: string; topic: string; title: string; body: string; status: string; hashtags: string[]; reviewNote?: string | null; createdAt: string };
 
 async function request<T>(path: string, token?: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -56,7 +57,7 @@ export default function ConsolePage() {
   const [audit, setAudit] = useState<Audit[]>([]);
   const [researchRuns, setResearchRuns] = useState<ResearchRun[]>([]);
   const [latestResearch, setLatestResearch] = useState<ResearchResult | null>(null);
-  const [competitors, setCompetitors] = useState<Competitor[]>([]);
+  const [competitors, setCompetitors] = useState<Competitor[]>([]);\n  const [contentDrafts, setContentDrafts] = useState<ContentDraft[]>([]);\n  const [contentPlatform, setContentPlatform] = useState("INSTAGRAM");\n  const [contentLanguage, setContentLanguage] = useState("English");\n  const [contentGoal, setContentGoal] = useState("Build awareness and engagement");\n  const [contentTone, setContentTone] = useState("clear, helpful and credible");\n  const [contentTopic, setContentTopic] = useState("");\n  const [contentAudience, setContentAudience] = useState("");\n  const [contentContext, setContentContext] = useState("");
   const [researchCategory, setResearchCategory] = useState("MARKET");
   const [researchQuery, setResearchQuery] = useState("");
   const [researchCountry, setResearchCountry] = useState("");
@@ -88,7 +89,7 @@ export default function ConsolePage() {
       if (section === "team") setMembers(await request<Member[]>("/members", session.token));
       if (section === "audit") setAudit(await request<Audit[]>("/audit-logs", session.token));
       if (section === "research") setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
-      if (section === "competitors") setCompetitors(await request<Competitor[]>("/competitors", session.token));
+      if (section === "competitors") setCompetitors(await request<Competitor[]>("/competitors", session.token));\n      if (section === "content") setContentDrafts(await request<ContentDraft[]>("/content", session.token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load this section");
     }
@@ -132,6 +133,50 @@ export default function ConsolePage() {
       setResearchRuns(await request<ResearchRun[]>("/research/runs", session.token));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Research request failed. Check that a Tavily API key is configured.");
+    } finally { setBusy(false); }
+  }
+
+  async function generateContent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const draft = await request<ContentDraft>("/content/generate", session.token, {
+        method: "POST",
+        body: JSON.stringify({
+          platform: contentPlatform,
+          language: contentLanguage,
+          goal: contentGoal,
+          tone: contentTone,
+          topic: contentTopic,
+          audience: contentAudience,
+          productContext: contentContext || undefined,
+        }),
+      });
+      setNotice("AI draft generated. Review it before submitting for approval.");
+      setContentTopic("");
+      setContentDrafts([draft, ...await request<ContentDraft[]>("/content", session.token)]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Content generation failed. Check your OpenAI integration.");
+    } finally { setBusy(false); }
+  }
+
+  async function contentAction(id: string, action: "submit" | "approve" | "reject") {
+    if (!session) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      if (action === "submit") {
+        await request(`/content/${id}/submit-review`, session.token, { method: "POST", body: JSON.stringify({}) });
+      } else {
+        await request(`/content/${id}/decision`, session.token, {
+          method: "POST",
+          body: JSON.stringify({ decision: action === "approve" ? "APPROVE" : "REJECT" }),
+        });
+      }
+      setNotice(action === "submit" ? "Draft submitted for review." : action === "approve" ? "Content approved." : "Content rejected.");
+      setContentDrafts(await request<ContentDraft[]>("/content", session.token));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Content review action failed");
     } finally { setBusy(false); }
   }
 
@@ -262,6 +307,33 @@ export default function ConsolePage() {
             </div><p className="console-muted">Watchlist registration is active. Automated monitoring and change alerts will be delivered in the next P1 increment using permitted public sources and official APIs.</p>
           </form>
           <div className="console-table-wrap"><table><thead><tr><th>Competitor</th><th>Website</th><th>Platform</th><th>Handle</th><th>Action</th></tr></thead><tbody>{competitors.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.website ? <a href={x.website} target="_blank" rel="noreferrer">Open ↗</a> : "—"}</td><td>{x.platform ?? "—"}</td><td>{x.handle ?? "—"}</td><td><button className="table-action" disabled={busy} onClick={()=>void researchCompetitor(x)}>Research ↗</button></td></tr>)}{competitors.length===0&&<tr><td colSpan={5} className="empty-row">No competitors added yet.</td></tr>}</tbody></table></div>
+        </div>}
+        {section === "content" && <div className="console-content">
+          <form className="console-inline-form" onSubmit={generateContent}>
+            <h2>Generate platform-ready social copy</h2>
+            <div className="form-row research-form-row">
+              <label>Platform<select value={contentPlatform} onChange={e=>setContentPlatform(e.target.value)}>{["INSTAGRAM","FACEBOOK","TIKTOK","YOUTUBE","LINKEDIN","X","REDDIT","PINTEREST","THREADS"].map(x=><option key={x}>{x}</option>)}</select></label>
+              <label>Language<input value={contentLanguage} onChange={e=>setContentLanguage(e.target.value)} /></label>
+              <label>Campaign goal<input value={contentGoal} onChange={e=>setContentGoal(e.target.value)} /></label>
+              <label>Tone<input value={contentTone} onChange={e=>setContentTone(e.target.value)} /></label>
+            </div>
+            <div className="form-row research-form-row content-form-row">
+              <label>Topic<input required minLength={3} value={contentTopic} onChange={e=>setContentTopic(e.target.value)} placeholder="A new product launch…" /></label>
+              <label>Target audience<input required minLength={2} value={contentAudience} onChange={e=>setContentAudience(e.target.value)} placeholder="First-time buyers in the UK…" /></label>
+            </div>
+            <label className="research-query-label">Product facts / approved claims<textarea rows={3} value={contentContext} onChange={e=>setContentContext(e.target.value)} placeholder="Only include product facts that have been verified and may be used in public marketing." /></label>
+            <button className="primary-button" disabled={busy}>Generate draft</button>
+            <p className="console-muted">Requires an OpenAI integration saved with provider name <strong>openai</strong>. The system creates a draft only; it does not publish. Unsupported claims are explicitly prohibited in the generation instructions.</p>
+          </form>
+          <div className="content-draft-list">{contentDrafts.map(d=><article className="content-draft" key={d.id}>
+            <div className="content-draft-head"><div><span className="console-kicker">{d.platform} · {d.language}</span><h3>{d.title}</h3></div><span className="state-tag">{d.status}</span></div>
+            <p className="content-topic">{d.goal} · {d.topic}</p><pre>{d.body}</pre>
+            {d.reviewNote&&<p className="review-note">Review note: {d.reviewNote}</p>}
+            <div className="draft-actions">
+              {d.status === "DRAFT" || d.status === "REJECTED" ? <button className="table-action" disabled={busy} onClick={()=>void contentAction(d.id,"submit")}>Submit for review</button> : null}
+              {d.status === "IN_REVIEW" && (session.workspace.role === "OWNER" || session.workspace.role === "ADMIN") ? <><button className="table-action" disabled={busy} onClick={()=>void contentAction(d.id,"approve")}>Approve</button><button className="table-action reject-action" disabled={busy} onClick={()=>void contentAction(d.id,"reject")}>Reject</button></> : null}
+            </div>
+          </article>)}{contentDrafts.length===0&&<div className="empty-content">No content drafts yet. Configure OpenAI and generate your first draft.</div>}</div>
         </div>}
         {section === "accounts" && <div className="console-content">
           <form className="console-inline-form" onSubmit={e=>submit(e,"/accounts",{platform,displayName,profileUrl:profileUrl || undefined},"Social account added to inventory.")}>
