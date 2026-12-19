@@ -319,7 +319,6 @@ export async function buildApp(): Promise<FastifyInstance> {
           include_answer: true,
           include_raw_content: false,
           safe_search: true,
-          ...(parsed.data.country ? { country: parsed.data.country } : {}),
           ...(parsed.data.timeRange ? { time_range: parsed.data.timeRange } : {}),
         }),
         signal: AbortSignal.timeout(30_000),
@@ -336,7 +335,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         answer?: string;
         results?: Array<{ title?: string; url?: string; content?: string; score?: number; published_date?: string }>;
       };
-      const sources = (data.results ?? []).filter(item => item.url).slice(0, 8);
+      const validSources = (data.results ?? []).filter((item): item is typeof item & { url: string } => Boolean(item.url));
+      const sources = Array.from(new Map(validSources.map(item => [item.url, item])).values()).slice(0, 8);
       await prisma.researchRun.update({
         where: { id: run.id },
         data: {
