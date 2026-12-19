@@ -88,6 +88,8 @@ model Workspace {
   integrations ApiIntegration[]
   tasks        Task[]
   auditEvents  AuditLog[]
+  researchRuns ResearchRun[]
+  competitors  CompetitorWatch[]
 }
 
 model Membership {
