@@ -1,3 +1,4 @@
+import {bridge,bridged,manual,extraSettings,extraRoutes} from "./extra.js";
 import { channels, publish, validateSettings } from "./channels.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -25,14 +26,25 @@ export async function dispatch(){
     let sent=false;
     try {
       const grant=await prisma.socialGrant.findFirst({where:{workspaceId,accountId}});
-      if(!grant?.credential) throw Error();
+
       const [member,account,draft]=await Promise.all([
         prisma.membership.findFirst({where:{workspaceId,userId}}),
-        prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,status:"CONNECTED"}}),
+        prisma.socialAccount.findFirst({where:{workspaceId,id:accountId}}),
         prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,status:"APPROVED"}})
       ]);
       if(!admin(member?.role)||!account||draft?.title!==job.title||draft.body!==job.body) throw Error();
-      if(account.platform!==job.platform||draft.platform!==job.platform||grant.provider!==job.platform)throw Error();
+      if(account.platform!==job.platform||draft.platform!==job.platform)throw Error();
+      if(manual(job.platform)){
+        await prisma.publication.update({where:{id},data:{status:"HANDOFF",result:account.displayName}});
+        continue;
+      }
+      if(!grant?.credential||grant.provider!==job.platform||account.status!=="CONNECTED")throw Error();
+      if(bridged(job.platform)){
+        const ref=await bridge(job,grant.credential,()=>{sent=true});
+        if(!ref)throw Error();
+        await prisma.publication.update({where:{id},data:{status:"SUBMITTED",result:ref}});
+        continue;
+      }
       if(job.platform!=="REDDIT"){
         const ref=await publish(job,account.platformAccountId||"",()=>{sent=true});
         if(!ref)throw Error();
@@ -55,6 +67,7 @@ export async function dispatch(){
 
 export function social(app:FastifyInstance, guard:(r:FastifyRequest)=>Promise<void>){
   channels(app,guard);
+  extraRoutes(app,guard);
   const auth=(r:FastifyRequest)=>r.user as {workspaceId:string;sub:string;role:string};
   const options={preHandler:guard};
   app.get("/topics",options,async r=>{
@@ -103,11 +116,11 @@ export function social(app:FastifyInstance, guard:(r:FastifyRequest)=>Promise<vo
     const draft=await prisma.contentDraft.findFirst({where:{workspaceId,id:draftId,status:"APPROVED"}});
     const account=await prisma.socialAccount.findFirst({where:{workspaceId,id:accountId,status:"CONNECTED"}});
     const grant=await prisma.socialGrant.findFirst({where:{workspaceId,accountId}});
-    if(!draft||!account||!grant||draft.platform!==account.platform||grant.provider!==account.platform)return res.code(409).send({error:"Check approved draft and matching account"});
+    if(!draft||!account||draft.platform!==account.platform||(!manual(account.platform)&&(account.status!=="CONNECTED"||grant?.provider!==account.platform)))return res.code(409).send({error:"Check approved draft and matching account"});
     const platform=account.platform;
-    const settings=validateSettings(platform,input.data.settings,draft.title,draft.body);
+    const settings=manual(platform)||bridged(platform)?extraSettings(platform,input.data.settings,draft.body):validateSettings(platform,input.data.settings,draft.title,draft.body);
     if(platform==="REDDIT"?(!/^[a-zA-Z0-9_]{2,21}$/.test(community)||draft.title.length>300||draft.body.length>40000):(!settings||community!==""))
-      return res.code(400).send({error:"Check audience, content limits and configured MP4 origin"});
+      return res.code(400).send({error:"Check destination, character limit, visibility and approved media domain"});
     const created=await prisma.publication.createMany({skipDuplicates:true,data:[{platform,...(settings?{settings}:{}),draftId,accountId,community:community.toLowerCase(),workspaceId,userId,title:draft.title,body:draft.body,due:new Date(due)}]});
     if(!created.count)return res.code(409).send({error:"Draft already scheduled for this community"});
     return res.code(201).send({queued:true});
